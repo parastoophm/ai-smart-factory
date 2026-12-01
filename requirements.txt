@@ -1,0 +1,16 @@
+# UI Framework
+customtkinter>=5.2.2
+pillow>=10.0.0
+
+# Data Visualization
+matplotlib>=3.8.0
+
+# Environment Configuration
+python-dotenv>=1.0.1
+
+# Optional Live AI Providers (Demo mode works offline without API keys)
+openai>=1.30.0
+anthropic>=0.28.0
+
+# Testing
+pytest>=8.0.0
