@@ -190,13 +190,3 @@ ANTHROPIC_MODEL=claude-3-5-sonnet-latest
 - `assets/reports_comparison.png` — Before / During / After Performance Comparison
 
 ---
-
-## Team Contribution
-
-Industrial Engineering University AI Project Team:
-
-| Team Member | Role & Contributions |
-|---|---|
-| **Student 1** | Simulation Engine, Industrial Engineering Assumptions, Management Decisions |
-| **Student 2** | Desktop UI/UX (CustomTkinter & Matplotlib Dashboards), Reporting & CSV Export |
-| **Student 3** | AI Assistant Integration (OpenAI/Anthropic + Demo Mode), SQLite Persistence & Testing |
