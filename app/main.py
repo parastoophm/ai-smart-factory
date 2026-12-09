@@ -207,14 +207,24 @@ class SmartFactoryApp(ctk.CTk):
             page.grid(row=0, column=0, sticky="nsew")
 
     def select_page(self, page_key: str) -> None:
-        """Switch visible content page and highlight active sidebar button."""
+        """Switch visible content page and highlight active sidebar button.
+
+        BUG FIX: the old code used page.tkraise(). For CTkScrollableFrame pages,
+        tkraise() raises an inner widget instead of the outer frame, so the page that
+        was created last ("Ayarlar") always stayed on top. Now every page is hidden
+        with grid_remove() and only the selected page is shown again with grid().
+        This does not depend on stacking order, so it works for every page type.
+        """
         if page_key not in self.pages:
             return
         self._current_page_key = page_key
         for key, btn in self.nav_buttons.items():
             btn.configure(fg_color=ACCENT_BLUE if key == page_key else "transparent")
-        self.pages[page_key].tkraise()
-        self.pages[page_key].refresh()
+        for page in self.pages.values():
+            page.grid_remove()          # hide (grid options are remembered)
+        selected = self.pages[page_key]
+        selected.grid()                 # show again using the remembered options
+        selected.refresh()
 
     def refresh_all_views(self) -> None:
         """Update topbar clock, status indicator, and active page."""
