@@ -1,0 +1,133 @@
+"""Streamlit web entry point for AI Smart Factory Simulator."""
+
+import streamlit as st
+
+from app.web.pages.ai_asistani import render_ai_asistani
+from app.web.pages.ana_panel import render_ana_panel
+from app.web.pages.ayarlar import render_ayarlar
+from app.web.pages.kalite import render_kalite_kontrol
+from app.web.pages.makineler import render_makine_takibi
+from app.web.pages.olaylar import render_ariza_ve_olaylar
+from app.web.pages.raporlar import render_raporlar
+from app.web.pages.stok import render_stok_yonetimi
+from app.web.pages.uretim import render_uretim_yonetimi
+from app.web.session import (
+    format_simulation_clock,
+    get_simulator,
+    reset_web_simulator,
+)
+from app.web.theme import (
+    STATUS_AMBER,
+    STATUS_GREEN,
+    TEXT_SECONDARY,
+    inject_industrial_css,
+)
+
+
+NAV_PAGES = [
+    ("🏠  Ana Panel", "Ana Panel", render_ana_panel),
+    ("⚙  Üretim Yönetimi", "Üretim Yönetimi", render_uretim_yonetimi),
+    ("🔧  Makine Takibi", "Makine Takibi", render_makine_takibi),
+    ("📦  Stok Yönetimi", "Stok Yönetimi", render_stok_yonetimi),
+    ("✅  Kalite Kontrol", "Kalite Kontrol", render_kalite_kontrol),
+    ("⚠  Arıza ve Olaylar", "Arıza ve Olaylar", render_ariza_ve_olaylar),
+    ("🤖  AI Asistanı", "AI Asistanı", render_ai_asistani),
+    ("📊  Raporlar", "Raporlar", render_raporlar),
+    ("🛠  Ayarlar", "Ayarlar", render_ayarlar),
+]
+
+
+def _render_sidebar() -> str:
+    """Render sidebar navigation for all 9 application sections."""
+    with st.sidebar:
+        st.markdown("## AKILLI FABRİKA")
+        st.caption("Koltuk Mekanizması Montaj Hattı")
+        st.divider()
+
+        current = st.session_state.get("active_page", "Ana Panel")
+        for label, key, _renderer in NAV_PAGES:
+            btn_type = "primary" if current == key else "secondary"
+            if st.button(label, key=f"nav_{key}", width="stretch", type=btn_type):
+                st.session_state["active_page"] = key
+                st.rerun()
+
+        st.divider()
+        st.caption("Otomobil Koltuk Mekanizması Simülatörü • Web Sürümü")
+    return st.session_state.get("active_page", "Ana Panel")
+
+
+def _render_topbar(simulator) -> None:
+    """Render top simulation clock, engine-derived capacity, and playback buttons."""
+    clock_text = format_simulation_clock(simulator)
+    capacity = simulator.get_current_hourly_capacity()
+    is_running = st.session_state.get("auto_running", False)
+    is_paused = st.session_state.get("auto_paused", False)
+
+    if is_running and not is_paused:
+        status_html = f'<span style="color:{STATUS_GREEN}; font-weight:600;">● Çalışıyor</span>'
+    elif is_paused:
+        status_html = f'<span style="color:{STATUS_AMBER}; font-weight:600;">● Duraklatıldı</span>'
+    else:
+        status_html = f'<span style="color:{TEXT_SECONDARY}; font-weight:600;">● Hazır</span>'
+
+    with st.container():
+        left, right = st.columns([2.4, 2.2])
+        with left:
+            st.markdown(
+                f'<div class="factory-topbar">'
+                f'<strong>{clock_text}</strong> &nbsp;|&nbsp; '
+                f'Hat Kapasitesi: <strong>{capacity:.0f} ad/sa</strong> &nbsp;|&nbsp; {status_html}'
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+        with right:
+            b1, b2, b3, b4 = st.columns(4)
+            if b1.button("▶ Başlat", width="stretch", key="top_start"):
+                st.session_state["auto_running"] = True
+                st.session_state["auto_paused"] = False
+                st.rerun()
+            if b2.button("⏸ Duraklat", width="stretch", key="top_pause"):
+                st.session_state["auto_paused"] = True
+                st.rerun()
+            if b3.button("⏭ +1 Saat", width="stretch", type="primary", key="top_step"):
+                simulator.step_one_hour()
+                st.rerun()
+            if b4.button("↺ Sıfırla", width="stretch", key="top_reset"):
+                reset_web_simulator()
+                st.rerun()
+
+
+def main() -> None:
+    """Configure and render the Streamlit Smart Factory Simulator application."""
+    st.set_page_config(
+        page_title="AI Akıllı Fabrika Simülatörü",
+        page_icon="🏭",
+        layout="wide",
+        initial_sidebar_state="expanded",
+    )
+    inject_industrial_css()
+
+    simulator = get_simulator()
+    active_key = _render_sidebar()
+    _render_topbar(simulator)
+
+    for _label, key, renderer in NAV_PAGES:
+        if key == active_key:
+            renderer(simulator)
+            break
+
+    # Non-blocking automatic simulation tick when playback is active
+    if st.session_state.get("auto_running", False) and not st.session_state.get("auto_paused", False):
+        interval_sec = max(0.3, simulator.settings.simulation_tick_ms / 1000.0)
+
+        @st.fragment(run_every=interval_sec)
+        def _auto_tick() -> None:
+            if st.session_state.get("auto_running", False) and not st.session_state.get("auto_paused", False):
+                simulator.step_one_hour()
+                st.rerun(scope="app")
+
+        _auto_tick()
+
+
+if __name__ == "__main__":
+    main()

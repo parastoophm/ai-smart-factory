@@ -11,6 +11,7 @@ env/
 # Environment variables and secrets
 .env
 .env.local
+.streamlit/secrets.toml
 
 # Local runtime databases and exported reports
 *.db
@@ -28,3 +29,5 @@ Thumbs.db
 .pytest_cache/
 .coverage
 htmlcov/
+
+ai-smart-factory/

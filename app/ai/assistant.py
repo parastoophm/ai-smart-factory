@@ -18,6 +18,21 @@ if TYPE_CHECKING:
     from app.simulation.factory import FactorySimulator
 
 
+def _get_config_value(key: str, default: str = "") -> str:
+    """Read configuration from environment variables first, then Streamlit secrets."""
+    env_val = os.getenv(key, "").strip()
+    if env_val:
+        return env_val
+    try:
+        import streamlit as st
+
+        if key in st.secrets:
+            return str(st.secrets[key]).strip()
+    except Exception:
+        pass
+    return default
+
+
 class FactoryAIAssistant:
     """Analyzes live factory state via OpenAI/Anthropic API or Demo Mode."""
 
@@ -27,12 +42,12 @@ class FactoryAIAssistant:
 
     def get_active_provider_info(self) -> tuple[str, bool]:
         """Return (human-readable mode label, is_live_api_configured)."""
-        provider = os.getenv("AI_PROVIDER", "demo").strip().lower()
-        if provider == "openai" and os.getenv("OPENAI_API_KEY", "").strip():
-            model = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip()
+        provider = _get_config_value("AI_PROVIDER", "demo").lower()
+        if provider == "openai" and _get_config_value("OPENAI_API_KEY"):
+            model = _get_config_value("OPENAI_MODEL", "gpt-4o-mini")
             return f"Canlı OpenAI API ({model})", True
-        if provider == "anthropic" and os.getenv("ANTHROPIC_API_KEY", "").strip():
-            model = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest").strip()
+        if provider == "anthropic" and _get_config_value("ANTHROPIC_API_KEY"):
+            model = _get_config_value("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest")
             return f"Canlı Anthropic Claude API ({model})", True
         return "Demo Modu (Kural Tabanlı — Gerçek AI API Değil)", False
 
@@ -44,14 +59,14 @@ class FactoryAIAssistant:
             "Fabrikamızdaki mevcut üretim problemini analiz et ve en uygun çözümü öner."
         )
         context = build_factory_context(simulator)
-        provider = os.getenv("AI_PROVIDER", "demo").strip().lower()
+        provider = _get_config_value("AI_PROVIDER", "demo").lower()
 
-        if provider == "openai" and os.getenv("OPENAI_API_KEY", "").strip():
+        if provider == "openai" and _get_config_value("OPENAI_API_KEY"):
             live_result = self._query_openai(context, cleaned_question)
             if live_result is not None:
                 return live_result
 
-        if provider == "anthropic" and os.getenv("ANTHROPIC_API_KEY", "").strip():
+        if provider == "anthropic" and _get_config_value("ANTHROPIC_API_KEY"):
             live_result = self._query_anthropic(context, cleaned_question)
             if live_result is not None:
                 return live_result
@@ -62,8 +77,8 @@ class FactoryAIAssistant:
         self, context: dict, question: str
     ) -> Optional[AIRecommendation]:
         """Call OpenAI Chat Completions API and parse structured JSON response."""
-        api_key = os.getenv("OPENAI_API_KEY", "").strip()
-        model = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip()
+        api_key = _get_config_value("OPENAI_API_KEY")
+        model = _get_config_value("OPENAI_MODEL", "gpt-4o-mini")
         try:
             from openai import OpenAI
 
@@ -88,8 +103,8 @@ class FactoryAIAssistant:
         self, context: dict, question: str
     ) -> Optional[AIRecommendation]:
         """Call Anthropic Messages API and parse structured JSON response."""
-        api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
-        model = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest").strip()
+        api_key = _get_config_value("ANTHROPIC_API_KEY")
+        model = _get_config_value("ANTHROPIC_MODEL", "claude-3-5-sonnet-latest")
         try:
             from anthropic import Anthropic
 

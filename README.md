@@ -73,17 +73,42 @@ Rather than displaying static charts, every KPI is computed dynamically by a mod
 
 ## How to Run the Application
 
-Activate your virtual environment and run:
-
+### Option A: Desktop Application (CustomTkinter)
 ```powershell
 .\.venv\Scripts\python.exe run.py
 ```
 
-To run the automated test suite:
+### Option B: Web Application (Streamlit)
+```powershell
+.\.venv\Scripts\streamlit.exe run streamlit_app.py
+```
+
+To run the automated test suite (covering simulation, desktop UI, and Streamlit web UI):
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -v
+.\.venv\Scripts\python.exe -m pytest tests -v
 ```
+
+---
+
+## Deploying to Streamlit Community Cloud
+
+1. Push your latest code to your GitHub repository (`https://github.com/parastoophm/ai-smart-factory`).
+2. Sign in to [share.streamlit.io](https://share.streamlit.io) with GitHub and click **New app**.
+3. Select:
+   - **Repository:** `parastoophm/ai-smart-factory`
+   - **Branch:** `main`
+   - **Main file path:** `streamlit_app.py`
+4. Open **Advanced settings -> Secrets** and configure AI credentials if desired (see `.streamlit/secrets.toml.example`):
+   ```toml
+   AI_PROVIDER = "demo"
+   # Or set AI_PROVIDER = "openai" / "anthropic" with your API key
+   ```
+5. Click **Deploy**.
+
+### Cloud Database & Persistence Note
+- In the web version, each browser session receives an isolated SQLite database in the system temporary directory so concurrent visitors do not overwrite each other's factory state.
+- **Streamlit Community Cloud limitation:** The container filesystem is ephemeral. State persists across reruns and page navigation during an active session, but resets when the app restarts, redeploys, or wakes from sleep. For permanent multi-user cloud storage, connect an external database (e.g., PostgreSQL / Supabase).
 
 ---
 
