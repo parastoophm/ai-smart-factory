@@ -21,27 +21,31 @@ Rather than displaying static charts, every KPI is computed dynamically by a mod
 
 ## Main Features
 
-- **Real-Time Simulation Engine**: Start, pause, resume, step one hour at a time, adjust simulation clock speed, adjust line speed multiplier, or reset to factory defaults.
-- **6 Production Stages**: Raw Material Reception (`Hammadde Kabul`), Component Preparation (`Parça Hazırlama`), Mechanical Assembly (`Mekanik Montaj`), Quality Control (`Kalite Kontrol`), Packaging (`Paketleme`), and Finished Goods Storage (`Mamül Deposu`).
-- **Machine Monitoring (`Makine Takibi`)**: Monitor 5 virtual machines (`MAK-01`–`MAK-05`), start/stop machines, trigger failures, repair machines, and schedule immediate or future preventive maintenance.
-- **Inventory Management (`Stok Yönetimi`)**: Track 5 BOM materials (`Metal iskelet`, `Ayar mekanizması`, `Cıvata ve vidalar`, `Bağlantı parçaları`, `Ambalaj malzemesi`), receive critical/out-of-stock warnings, add stock, view movement history, and simulate supplier delivery delays.
-- **Quality Control (`Kalite Kontrol`)**: Track inspected, accepted, and defective counts across 4 defect types (`Yanlış montaj`, `Eksik parça`, `Gevşek bağlantı`, `Ölçü hatası`) with configurable defect rates and inspection levels.
+- **Real-Time Simulation Engine**: Start, pause, resume, step one hour at a time, adjust simulation clock speed, configure production lines, shifts, and line speed multiplier, or reset to factory defaults.
+- **Central Factory Configuration (`Fabrika Parametreleri`)**: Configure Production, Inventory, Supplier, Machine, and Quality parameters centrally—every change directly affects simulation math and capacities.
+- **6 Production Stages & OEE (`Üretim Yönetimi`)**: Raw Material Reception (`Hammadde Kabul`), Component Preparation (`Parça Hazırlama`), Mechanical Assembly (`Mekanik Montaj`), Quality Control (`Kalite Kontrol`), Packaging (`Paketleme`), and Finished Goods Storage (`Mamül Deposu`) with OEE (`Availability × Performance × Quality`), throughput, cycle time, and bottleneck analysis.
+- **Advanced Machine Monitoring (`Makine Takibi`)**: Monitor and configure 5 virtual machines (`MAK-01`–`MAK-05`), start/stop/idle (`Boşta`) machines, configure breakdown probability and repair times, trigger failures, repair machines, and schedule preventive/corrective maintenance.
+- **Advanced Inventory Management (`Stok Yönetimi`)**: Dynamically add, edit, or delete materials (with dependency checks), track 5 default BOM materials (`Metal iskelet`, `Ayar mekanizması`, `Cıvata ve vidalar`, `Bağlantı parçaları`, `Ambalaj malzemesi`), compute Reorder Points (`ROP = Avg Daily Demand × Lead Time + Safety Stock`), classify 5 stock statuses, track holding/shortage costs, and audit movement history.
+- **Procurement & Supplier Management (`Satın Alma ve Tedarik`)**: Create and track Purchase Orders (`Taslak` to `Teslim Edildi` / `Gecikti`), prevent duplicate inventory receipts, simulate configurable supplier delays, and monitor supplier reliability KPIs.
+- **Advanced Quality Control (`Kalite Kontrol`)**: Track inspected, accepted, rework, scrap, and defective counts across 4 defect types (`Yanlış montaj`, `Eksik parça`, `Gevşek bağlantı`, `Ölçü hatası`) with First Pass Yield (FPY), Cost of Poor Quality (COPQ), and Pareto analysis.
 - **Incident & Problem Simulation (`Arıza ve Olaylar`)**: Trigger Scenarios A–E (Machine Failure, Material Shortage, High Defect Rate, Supplier Delay, and Simultaneous Multi-Problem Scenarios) with an interactive Event Log.
+- **Isolated What-If Scenario Analysis (`Senaryo Analizi`)**: Clone the factory into isolated temporary environments to compare baseline, capacity-expansion, or reliability-improvement scenarios without mutating the active simulation.
 - **Management Decision System**: Apply operational decisions (repair, stock replenishment, inspection boost, speed adjustment, preventive maintenance, urgent order priority, bottleneck capacity reallocation) and measure calculated before/after KPI deltas.
-- **AI Factory Assistant (`AI Asistanı`)**: Supports OpenAI API, Anthropic Claude API, and an offline Demo Mode with 1-click decision execution.
-- **Reporting & CSV Export (`Raporlar`)**: Compare factory performance **Before Problem**, **During Problem**, and **After Decision** with charts, cost breakdowns, material consumption tables, and UTF-8 CSV export.
-- **SQLite Persistence**: Saves simulation state, history, incidents, and decision comparisons locally in `factory_sim.db`.
+- **AI Factory Assistant (`AI Asistanı`)**: Supports OpenAI API, Anthropic Claude API, and an offline Demo Mode grounded in full factory telemetry (OEE, bottleneck, procurement, FPY/COPQ, scenarios), clearly separating `[Gerçek Veri]`, `[Hesaplanan]`, and `[Tahmin]` with 1-click decision execution.
+- **6-Category Reporting & Exports (`Raporlar`)**: Analyze Production, Inventory, Procurement, Machine, Quality, and Financial reports, compare **Before Problem / During Problem / After Decision**, filter by hour range, and export UTF-8 BOM CSV or printable HTML reports.
+- **SQLite Persistence & Schema Migrations**: Saves simulation state, suppliers, purchase orders, scenario results, history, incidents, and decision comparisons locally with automatic backward-compatible `ALTER TABLE` migrations.
 
 ---
 
 ## Technologies Used
 
 - **Python 3.12** (`tkinter`, `sqlite3`, `csv`, `json`, `dataclasses`)
-- **CustomTkinter 6.0** — Modern dark-navy desktop UI
-- **Matplotlib 3.11** — Embedded production, quality, machine, inventory, and comparison charts
+- **Streamlit** — Interactive multi-page dark-navy web interface (`streamlit_app.py`)
+- **CustomTkinter 6.0** — Preserved dark-navy desktop UI (`run.py`)
+- **Matplotlib 3.11** — Embedded production, quality, Pareto, machine, inventory, scenario, and comparison charts
 - **python-dotenv** — Safe `.env` credential management
 - **OpenAI & Anthropic Python SDKs** — Optional live generative AI integration
-- **Pytest** — Automated unit, integration, and UI smoke testing
+- **Pytest** — Automated unit, integration, desktop smoke, and Streamlit web UI testing
 
 ---
 
@@ -97,7 +101,7 @@ To run the automated test suite (covering simulation, desktop UI, and Streamlit 
 2. Sign in to [share.streamlit.io](https://share.streamlit.io) with GitHub and click **New app**.
 3. Select:
    - **Repository:** `parastoophm/ai-smart-factory`
-   - **Branch:** `main`
+   - **Branch:** `web` (or `main` once merged)
    - **Main file path:** `streamlit_app.py`
 4. Open **Advanced settings -> Secrets** and configure AI credentials if desired (see `.streamlit/secrets.toml.example`):
    ```toml
@@ -106,39 +110,48 @@ To run the automated test suite (covering simulation, desktop UI, and Streamlit 
    ```
 5. Click **Deploy**.
 
-### Cloud Database & Persistence Note
+### Cloud Database, Persistence & PostgreSQL/Supabase Readiness
 - In the web version, each browser session receives an isolated SQLite database in the system temporary directory so concurrent visitors do not overwrite each other's factory state.
-- **Streamlit Community Cloud limitation:** The container filesystem is ephemeral. State persists across reruns and page navigation during an active session, but resets when the app restarts, redeploys, or wakes from sleep. For permanent multi-user cloud storage, connect an external database (e.g., PostgreSQL / Supabase).
+- `FactoryDatabase` (`app/data/database.py`) uses safe context-managed connections and automatic backward-compatible schema migrations (`_ensure_columns()`), preserving existing `settings`, `materials`, `suppliers`, `purchase_orders`, `machines`, `production_records`, `quality_records`, `inventory_movements`, `incidents`, `decisions`, and `scenario_results`.
+- **Streamlit Community Cloud limitation:** The container filesystem is ephemeral. State persists across reruns and page navigation during an active session, but resets when the app restarts, redeploys, or wakes from sleep.
+- **Migrating to PostgreSQL / Supabase:** No external database driver is required for local/cloud demo usage. For durable multi-user persistence, add `psycopg[binary]` (or `sqlalchemy`) to `requirements.txt`, configure `DATABASE_URL` in environment variables or Streamlit Secrets (never hardcode credentials), and adapt the persistence adapter in `app/data/database.py`.
 
 ---
 
 ## Project Architecture
 
 ```text
-d:\serdar\
+ai-smart-factory/
 ├── app/
 │   ├── main.py                     # Desktop window, 9-page sidebar navigation, simulation timer
 │   ├── simulation/
 │   │   ├── factory.py              # Central FactorySimulator coordinator
-│   │   ├── production.py           # Hourly throughput, bottleneck & BOM calculations
-│   │   ├── machines.py             # Machine state transitions & preventive maintenance
-│   │   ├── inventory.py            # Stock levels, movements, warnings & supplier delays
-│   │   ├── quality.py              # Defect rate modeling & category breakdown
+│   │   ├── production.py           # Hourly throughput, OEE, bottleneck & cost calculations
+│   │   ├── machines.py             # Machine state transitions, stochastic breakdowns & maintenance
+│   │   ├── inventory.py            # Dynamic BOM CRUD, ROP, stock statuses, holding/shortage costs
+│   │   ├── procurement.py          # Purchase order lifecycle, supplier KPIs & delay simulation
+│   │   ├── quality.py              # FPY, COPQ, rework/scrap modeling & Pareto analysis
 │   │   ├── incidents.py            # Scenarios A–E & Event Log tracking
 │   │   ├── decisions.py            # Management decisions & before/after comparisons
-│   │   └── reports.py              # Phase comparisons, consumption summaries & CSV export
-│   ├── dashboard/
-│   │   ├── theme.py                # Dark-navy industrial palette & chart styling
-│   │   ├── widgets.py              # Reusable KPI cards, Treeview tables & Matplotlib containers
-│   │   ├── main_dashboard.py       # Ana Panel (KPIs + 4 live charts)
-│   │   ├── production_page.py      # Üretim Yönetimi & Yönetim Kararları
-│   │   ├── machine_page.py         # Makine Takibi
-│   │   ├── inventory_page.py       # Stok Yönetimi
-│   │   ├── quality_page.py         # Kalite Kontrol
-│   │   ├── incidents_page.py       # Arıza ve Olaylar
-│   │   ├── ai_page.py              # AI Asistanı
-│   │   ├── reports_page.py         # Raporlar
-│   │   └── settings_page.py        # Ayarlar
+│   │   ├── scenarios.py            # Isolated what-if scenario runner & presets
+│   │   └── reports.py              # 6-category reports, HTML printable export & UTF-8 BOM CSV export
+│   ├── web/
+│   │   ├── session.py              # Isolated per-session SQLite DB & clock formatting
+│   │   ├── theme.py                # Dark-navy Streamlit CSS & KPI card helpers
+│   │   └── pages/                  # 12 Streamlit pages:
+│   │       ├── ana_panel.py        # Main dashboard KPIs & charts
+│   │       ├── fabrika_parametreleri.py # Central A–E factory configuration
+│   │       ├── uretim.py           # Production planning, OEE, bottleneck & decisions
+│   │       ├── makineler.py        # Machine monitoring, configuration & maintenance
+│   │       ├── stok.py             # Dynamic inventory CRUD, ROP & movement history
+│   │       ├── satinalma.py        # Purchase orders & supplier performance
+│   │       ├── kalite.py           # Quality KPIs, FPY/COPQ & Pareto chart
+│   │       ├── olaylar.py          # Incident scenarios A–E & event log
+│   │       ├── senaryolar.py       # Isolated scenario comparison
+│   │       ├── ai_asistani.py      # AI decision support & 1-click decision apply
+│   │       ├── raporlar.py         # 6-category reporting, CSV & HTML export
+│   │       └── ayarlar.py          # Global settings, reset & cloud DB notes
+│   ├── dashboard/                  # Preserved CustomTkinter desktop UI modules
 │   ├── ai/
 │   │   ├── prompts.py              # Structured JSON factory telemetry & Turkish prompts
 │   │   ├── recommendations.py      # Structured recommendation model & Demo Mode rules
@@ -146,14 +159,15 @@ d:\serdar\
 │   └── data/
 │       ├── models.py               # Domain dataclasses & Turkish status constants
 │       ├── initial_data.py         # Baseline IE assumptions (marked with # VARSAYIM)
-│       └── database.py             # SQLite schema, save/load & reset
+│       └── database.py             # SQLite schema, safe migrations, save/load & reset
 ├── assets/                         # Screenshots and visual assets
-├── tests/                          # Automated unit, scenario & UI smoke tests
+├── tests/                          # Automated simulation, web, desktop & advanced feature tests
 ├── .env.example                    # Safe environment variable template
 ├── .gitignore                      # Excludes .env, .venv, __pycache__, and *.db
 ├── requirements.txt                # Python dependencies
 ├── README.md                       # Project documentation
-└── run.py                          # Desktop application entry point
+├── run.py                          # Desktop application entry point
+└── streamlit_app.py                # Streamlit web application entry point
 ```
 
 ---
