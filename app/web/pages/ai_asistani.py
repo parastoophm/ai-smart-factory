@@ -1,4 +1,4 @@
-"""AI Asistanı (AI Factory Assistant) page for Streamlit."""
+"""AI Asistanı (Advanced AI Decision Support) page for Streamlit."""
 
 import json
 
@@ -12,18 +12,22 @@ from app.web.theme import STATUS_AMBER, STATUS_GREEN
 
 QUICK_QUESTIONS = [
     "Fabrikamızdaki mevcut üretim problemini analiz et ve en uygun çözümü öner.",
-    "Fabrikamızın mevcut durumu nedir?",
-    "Üretim neden yavaşladı?",
-    "Hangi makine üretimi olumsuz etkiliyor?",
-    "Hangi hammaddelerde stok riski var?",
-    "Hata oranını nasıl azaltabiliriz?",
+    "Hangi hammadde üretimi durdurmaya en yakın?",
+    "Hangi makine ana darboğaz konumunda?",
+    "Üretim kapasitesi %20 artarsa ne olur?",
+    "Hangi tedarikçi düşük performans gösteriyor?",
+    "Üretim maliyetlerini nasıl düşürebiliriz?",
+    "Gerçekleşen üretim neden planlanandan düşük?",
+    "Yönetim öncelikli olarak hangi iyileştirmeyi yapmalı?",
 ]
 
 
 def render_ai_asistani(simulator: FactorySimulator) -> None:
     """Render live AI assistant or clearly labeled Demo Mode and 1-click apply."""
     st.subheader("AI Asistanı (Yapay Zekâ Fabrika Danışmanı)")
-    st.caption("Canlı fabrika verilerini analiz ederek sorun tespiti, önceliklendirme ve yönetim önerisi sunar")
+    st.caption(
+        "Gerçek veriler, hesaplanan sonuçlar, AI tahminleri ve önerileri birbirinden ayırarak sunar"
+    )
 
     assistant = FactoryAIAssistant()
     mode_label, is_live = assistant.get_active_provider_info()
@@ -44,7 +48,7 @@ def render_ai_asistani(simulator: FactorySimulator) -> None:
         st.session_state["ai_question"] = QUICK_QUESTIONS[0]
 
     with st.container(border=True):
-        st.markdown("**Hazır Analiz Soruları**")
+        st.markdown("**Hazır Endüstri Mühendisliği Analiz Soruları**")
         cols = st.columns(2)
         for idx, q_text in enumerate(QUICK_QUESTIONS):
             if cols[idx % 2].button(q_text, width="stretch", key=f"ai_q_{idx}"):
@@ -67,7 +71,7 @@ def render_ai_asistani(simulator: FactorySimulator) -> None:
         with st.container(border=True):
             st.markdown(f"**Çalışma Modu:** {rec.mode_label}")
             st.markdown(f"**1. Sorun Tespiti:** {rec.problem_identification}")
-            st.markdown(f"**2. Açıklama:** {rec.explanation}")
+            st.markdown(f"**2. Veri, Hesaplama ve Tahmin Açıklaması:** {rec.explanation}")
             st.markdown(f"**3. Önerilen Aksiyon:** {rec.recommended_action}")
             st.markdown(f"**4. Beklenen Operasyonel Etki:** {rec.expected_impact}")
             st.markdown(f"**5. Öncelik Seviyesi:** `{rec.priority}`")

@@ -177,6 +177,9 @@ class DecisionManager:
             for m in sim.machines:
                 if m.stage_id == "STG-03":
                     m.capacity_per_hour = min(70.0, round(m.capacity_per_hour * 1.15, 1))
+            sim.settings.configured_hourly_capacity = min(
+                70.0, round(sim.settings.configured_hourly_capacity * 1.15, 1)
+            )
             sim._sync_stage_statuses()
             sim.save()
             return (

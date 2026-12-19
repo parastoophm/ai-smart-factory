@@ -24,11 +24,14 @@ def test_web_app_loads_steps_navigates_and_runs_demo_flow(monkeypatch) -> None:
 
     # Visit every sidebar page
     page_keys = [
+        "Fabrika Parametreleri",
         "Üretim Yönetimi",
         "Makine Takibi",
         "Stok Yönetimi",
+        "Satın Alma ve Tedarik",
         "Kalite Kontrol",
         "Arıza ve Olaylar",
+        "Senaryo Analizi",
         "AI Asistanı",
         "Raporlar",
         "Ayarlar",

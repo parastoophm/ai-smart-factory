@@ -1,4 +1,4 @@
-"""Kalite Kontrol (Quality Control) page for Streamlit."""
+"""Kalite Kontrol (Advanced Quality Management, FPY, COPQ & Pareto) page."""
 
 import pandas as pd
 import streamlit as st
@@ -17,26 +17,24 @@ from app.web.theme import (
 
 
 def render_kalite_kontrol(simulator: FactorySimulator) -> None:
-    """Render quality KPIs, defect parameters, and defect-type breakdown."""
-    st.subheader("Kalite Kontrol")
-    st.caption("Denetlenen ürünler, hata kategorileri ve kalite parametre ayarları")
+    """Render FPY, rework/scrap, COPQ, quality controls, and Pareto analysis."""
+    st.subheader("Kalite Kontrol ve Maliyet Analizi")
+    st.caption("FPY (İlk Geçiş Verimi), yeniden işleme/hurda ayrımı, COPQ ve Pareto analizi")
 
     q = simulator.get_quality_summary()
-    k1, k2, k3, k4, k5 = st.columns(5)
+    k1, k2, k3, k4, k5, k6 = st.columns(6)
     with k1:
         render_kpi_card("Toplam Denetlenen", f"{q['total_inspected']} adet", ACCENT_CYAN)
     with k2:
-        render_kpi_card("Kabul Edilen Ürün", f"{q['accepted_products']} adet", STATUS_GREEN)
+        render_kpi_card("Kabul Edilen", f"{q['accepted_products']} adet", STATUS_GREEN)
     with k3:
-        render_kpi_card("Hatalı Ürün", f"{q['defective_products']} adet", STATUS_RED)
+        render_kpi_card("FPY (İlk Geçiş)", f"%{q['fpy_pct']:.1f}", STATUS_GREEN if q["fpy_pct"] >= 95 else STATUS_AMBER)
     with k4:
-        render_kpi_card(
-            "Hata Oranı",
-            f"%{q['defect_rate_pct']:.2f}",
-            STATUS_RED if q["defect_rate_pct"] > 5 else STATUS_GREEN,
-        )
+        render_kpi_card("Hata Oranı", f"%{q['defect_rate_pct']:.2f}", STATUS_RED if q["defect_rate_pct"] > 5 else STATUS_GREEN)
     with k5:
-        render_kpi_card("Kalite Başarı Oranı", f"%{q['quality_rate_pct']:.2f}", STATUS_GREEN)
+        render_kpi_card("Yeniden İş / Hurda", f"{q['rework_count']} / {q['scrap_count']}", STATUS_AMBER)
+    with k6:
+        render_kpi_card("Kalitesizlik (COPQ)", f"{q['cost_of_poor_quality']:,.0f} TL", STATUS_RED)
 
     with st.container(border=True):
         st.markdown("**Kalite Parametreleri ve Sorun Simülasyonu**")
@@ -82,30 +80,42 @@ def render_kalite_kontrol(simulator: FactorySimulator) -> None:
             simulator.set_defect_rate(new_rate)
             st.rerun()
 
-    breakdown = q["defect_breakdown"]
-    total_def = max(1, q["defective_products"])
+    pareto = q["pareto"]
     col_chart, col_table = st.columns(2)
 
     with col_chart:
         fig, ax = create_styled_figure()
-        ax.bar(
-            list(breakdown.keys()),
-            list(breakdown.values()),
-            color=[STATUS_RED, STATUS_AMBER, ACCENT_BLUE, ACCENT_CYAN],
-        )
+        labels = [row["defect_type"] for row in pareto]
+        counts = [row["count"] for row in pareto]
+        cum_pcts = [row["cumulative_pct"] for row in pareto]
+
+        ax.bar(labels, counts, color=[STATUS_RED, STATUS_AMBER, ACCENT_BLUE, ACCENT_CYAN], label="Hata Adedi")
         ax.tick_params(axis="x", labelsize=8)
-        style_axes(ax, "Hata Türlerine Göre Hatalı Ürün Sayısı", "Adet")
+        style_axes(ax, "Hata Türleri Pareto Analizi", "Adet")
+
+        if q["defective_products"] > 0:
+            ax2 = ax.twinx()
+            ax2.plot(labels, cum_pcts, color="#F8FAFC", marker="o", linewidth=1.8, label="Kümülatif %")
+            ax2.set_ylim(0, 110)
+            ax2.tick_params(colors="#94A3B8", labelsize=8)
+            ax2.spines["top"].set_visible(False)
+
         fig.tight_layout(pad=1.2)
         st.pyplot(fig, width="stretch")
 
     with col_table:
-        st.markdown("**Hata Türü Dağılımı**")
+        st.markdown("**Pareto ve Maliyet Dağılımı**")
         tbl = [
             {
-                "Hata Türü": dtype,
-                "Adet": count,
-                "Pay (%)": f"%{(count / total_def) * 100:.1f}" if q["defective_products"] > 0 else "%0.0",
+                "Hata Türü": row["defect_type"],
+                "Adet": row["count"],
+                "Pay (%)": f"%{row['share_pct']:.1f}",
+                "Kümülatif (%)": f"%{row['cumulative_pct']:.1f}",
             }
-            for dtype, count in breakdown.items()
+            for row in pareto
         ]
         st.dataframe(pd.DataFrame(tbl), width="stretch", hide_index=True)
+        st.info(
+            f"**Maliyet Özeti:** Yeniden İşleme: {q['total_rework_cost']:,.0f} TL | "
+            f"Hurda: {q['total_scrap_cost']:,.0f} TL | Denetim: {q['total_qc_cost']:,.0f} TL"
+        )

@@ -22,7 +22,7 @@ from app.web.theme import (
 
 
 def render_ana_panel(simulator: FactorySimulator) -> None:
-    """Render factory-wide KPI cards, alerts, and 5 Matplotlib charts."""
+    """Render factory-wide KPI cards, OEE, financial margin, alerts, and 5 charts."""
     st.subheader("Ana Panel — Fabrika Genel Durumu")
     st.caption("Otomobil Koltuk Mekanizması Montaj Hattı gerçek zamanlı performans özeti")
 
@@ -51,8 +51,8 @@ def render_ana_panel(simulator: FactorySimulator) -> None:
             unsafe_allow_html=True,
         )
 
-    # Row 1: Production KPIs
-    st.markdown("**Üretim Göstergeleri**")
+    # Row 1: Production & OEE KPIs
+    st.markdown("**Üretim ve OEE Göstergeleri**")
     c1, c2, c3, c4, c5, c6 = st.columns(6)
     eff_color = (
         STATUS_GREEN
@@ -72,7 +72,7 @@ def render_ana_panel(simulator: FactorySimulator) -> None:
             ACCENT_BLUE,
         )
     with c4:
-        render_kpi_card("Üretim Verimliliği", f"%{s['production_efficiency_pct']:.1f}", eff_color)
+        render_kpi_card("OEE Skoru", f"%{s['oee_score_pct']:.1f}", eff_color)
     with c5:
         render_kpi_card("Tamamlanan Sipariş", str(s["completed_orders"]), STATUS_GREEN)
     with c6:
@@ -109,33 +109,30 @@ def render_ana_panel(simulator: FactorySimulator) -> None:
             STATUS_GREEN if s["quality_rate_pct"] >= 95 else STATUS_AMBER,
         )
 
-    # Row 3: Quality Summary & Inventory KPIs
-    st.markdown("**Stok, Olay ve Maliyet Göstergeleri**")
+    # Row 3: Inventory, Bottleneck & Financial KPIs
+    st.markdown("**Stok, Darboğaz ve Finansal Göstergeler**")
     q1, q2, q3, q4, q5, q6 = st.columns(6)
     with q1:
-        render_kpi_card("Toplam Denetlenen", f"{s['total_inspected']} adet", ACCENT_CYAN)
+        render_kpi_card("Darboğaz Aşama", s["bottleneck_stage"], STATUS_AMBER)
     with q2:
-        render_kpi_card(
-            "Hata Oranı",
-            f"%{s['defect_rate_pct']:.2f}",
-            STATUS_RED if s["defect_rate_pct"] > 5 else STATUS_GREEN,
-        )
+        render_kpi_card("Toplam Stok Değeri", f"{s['total_stock_value']:,.0f} TL", ACCENT_BLUE)
     with q3:
-        render_kpi_card("Toplam Hammadde Stoku", f"{s['total_stock_units']:.0f} br", ACCENT_BLUE)
-    with q4:
         render_kpi_card(
             "Kritik / Tükenen Stok",
             str(s["critical_stock_count"]),
             STATUS_RED if s["critical_stock_count"] > 0 else STATUS_GREEN,
         )
-    with q5:
+    with q4:
         render_kpi_card(
             "Aktif Olay / Arıza",
             str(s["active_incidents_count"]),
             STATUS_RED if s["active_incidents_count"] > 0 else STATUS_GREEN,
         )
+    with q5:
+        render_kpi_card("Toplam Maliyet", f"{s['total_cost']:,.0f} TL", ACCENT_CYAN)
     with q6:
-        render_kpi_card("Tahmini Toplam Maliyet", f"{s['total_cost']:,.0f} TL", ACCENT_CYAN)
+        margin_color = STATUS_GREEN if s["contribution_margin"] >= 0 else STATUS_RED
+        render_kpi_card("Katkı Marjı", f"{s['contribution_margin']:,.0f} TL", margin_color)
 
     # Charts
     records = simulator.production_records
@@ -190,10 +187,12 @@ def render_ana_panel(simulator: FactorySimulator) -> None:
         mat_labels = [m.name.split()[0] for m in simulator.materials]
         supported_units = [
             int(m.current_stock / max(0.1, m.consumption_per_unit))
+            if m.consumption_per_unit > 0
+            else int(m.current_stock)
             for m in simulator.materials
         ]
         bar_colors = [
-            STATUS_RED if m.stock_status == "Tükendi" else STATUS_AMBER if m.stock_status == "Kritik" else ACCENT_CYAN
+            STATUS_RED if m.stock_status == "Tükendi" else STATUS_AMBER if m.stock_status in ("Kritik", "Düşük Stok") else ACCENT_CYAN
             for m in simulator.materials
         ]
         ax4.barh(mat_labels, supported_units, color=bar_colors)
@@ -201,7 +200,6 @@ def render_ana_panel(simulator: FactorySimulator) -> None:
         fig4.tight_layout(pad=1.2)
         st.pyplot(fig4, width="stretch")
 
-    # 5th Chart: Cumulative Daily Production vs Target
     fig5, ax5 = create_styled_figure(figsize=(10.5, 2.5))
     if records:
         hours = [f"S{r.hour}" for r in records]

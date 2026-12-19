@@ -1,7 +1,8 @@
 """Main factory simulator coordinator.
 
-Manages simulation lifecycle (start, pause, resume, reset, step_one_hour,
-speed control), aggregates factory KPIs, and coordinates persistence.
+Manages central factory configuration, simulation lifecycle, hourly calculations,
+inventory CRUD, formal procurement, machine/quality/incident/decision managers,
+isolated scenario analysis, and SQLite persistence.
 """
 
 from typing import Any, Dict, List, Optional
@@ -11,6 +12,7 @@ from app.data.models import (
     INCIDENT_ACTIVE,
     MACHINE_STATUS_FAILED,
     MACHINE_STATUS_RUNNING,
+    PO_STATUS_ORDERED,
     STOCK_STATUS_CRITICAL,
     STOCK_STATUS_OK,
     STOCK_STATUS_OUT,
@@ -21,9 +23,13 @@ from app.data.models import (
     Machine,
     Material,
     ProductionStage,
+    PurchaseOrder,
     QualityRecord,
+    ScenarioConfig,
+    ScenarioResult,
     SimulationSettings,
     StockMovement,
+    Supplier,
 )
 from app.simulation.decisions import DecisionManager
 from app.simulation.incidents import (
@@ -33,10 +39,16 @@ from app.simulation.incidents import (
     INCIDENT_TYPE_SUPPLIER_DELAY,
     IncidentManager,
 )
-from app.simulation.inventory import InventoryManager
+from app.simulation.inventory import InventoryManager, calculate_reorder_point
 from app.simulation.machines import MachineManager
-from app.simulation.production import calculate_stage_capacities, run_production_hour
+from app.simulation.procurement import ProcurementManager
+from app.simulation.production import (
+    calculate_stage_capacities,
+    identify_bottleneck,
+    run_production_hour,
+)
 from app.simulation.quality import QualityManager, compute_effective_defect_rate
+from app.simulation.scenarios import run_isolated_scenario
 
 
 class FactorySimulator:
@@ -52,12 +64,15 @@ class FactorySimulator:
         self.stages: List[ProductionStage]
         self.machines: List[Machine]
         self.materials: List[Material]
+        self.suppliers: List[Supplier]
+        self.purchase_orders: List[PurchaseOrder]
         self.orders: List[CustomerOrder]
         self.incidents: List[Incident]
         self.production_records: List[HourlyProductionRecord]
         self.stock_movements: List[StockMovement]
         self.quality_records: List[QualityRecord]
         self.decision_records: List[DecisionRecord]
+        self.scenario_results: List[ScenarioResult]
 
         self._load_state(self.db.load_full_state())
 
@@ -67,22 +82,38 @@ class FactorySimulator:
         self.stages = state["stages"]
         self.machines = state["machines"]
         self.materials = state["materials"]
+        self.suppliers = state.get("suppliers", [])
+        self.purchase_orders = state.get("purchase_orders", [])
         self.orders = state["orders"]
         self.incidents = state["incidents"]
         self.production_records = state["production_records"]
         self.stock_movements = state["stock_movements"]
         self.quality_records = state["quality_records"]
         self.decision_records = state["decision_records"]
+        self.scenario_results = state.get("scenario_results", [])
+        self._rebuild_managers()
+        self._sync_stage_statuses()
+
+    def _rebuild_managers(self) -> None:
+        """Bind domain manager helpers to current mutable state lists."""
         self.machine_manager = MachineManager(self.machines)
         self.inventory_manager = InventoryManager(self.materials, self.stock_movements)
+        self.procurement_manager = ProcurementManager(
+            self.suppliers,
+            self.purchase_orders,
+            self.materials,
+            self.stock_movements,
+            self.settings,
+        )
         self.quality_manager = QualityManager(self.settings, self.quality_records)
         self.incident_manager = IncidentManager(self.incidents)
         self.decision_manager = DecisionManager(self)
-        self._sync_stage_statuses()
 
     def _sync_stage_statuses(self) -> None:
         """Keep each production stage's status aligned with its machines."""
-        stage_caps, _ = calculate_stage_capacities(self.stages, self.machines)
+        stage_caps, _ = calculate_stage_capacities(
+            self.stages, self.machines, self.settings
+        )
         for stage in self.stages:
             stage.status = (
                 MACHINE_STATUS_RUNNING
@@ -103,6 +134,9 @@ class FactorySimulator:
             stock_movements=self.stock_movements,
             quality_records=self.quality_records,
             decision_records=self.decision_records,
+            suppliers=self.suppliers,
+            purchase_orders=self.purchase_orders,
+            scenario_results=self.scenario_results,
         )
 
     def start(self) -> None:
@@ -137,20 +171,115 @@ class FactorySimulator:
         self.save()
 
     def set_speed_multiplier(self, multiplier: float) -> None:
-        """Adjust production speed factor (e.g., 0.5 to 1.25)."""
-        self.settings.speed_multiplier = round(max(0.25, min(1.25, float(multiplier))), 2)
+        """Adjust production speed factor (e.g., 0.5 to 1.5)."""
+        self.settings.speed_multiplier = round(max(0.25, min(1.5, float(multiplier))), 2)
+        self.save()
+
+    # --- Central Factory Configuration API (Single Source of Truth) ---
+
+    def configure_production_parameters(
+        self,
+        configured_hourly_capacity: float,
+        shift_hours: int,
+        num_shifts: int,
+        working_days_per_week: int,
+        num_production_lines: int,
+        daily_target: int,
+        speed_multiplier: float,
+        initial_production_qty: int = 0,
+        storage_capacity: float = 15000.0,
+    ) -> None:
+        """Validate and update central production configuration parameters."""
+        if configured_hourly_capacity <= 0 or configured_hourly_capacity > 5000:
+            raise ValueError("Saatlik üretim kapasitesi 1 ile 5.000 arasında olmalıdır.")
+        if not (1 <= shift_hours <= 24):
+            raise ValueError("Günlük çalışma süresi 1 ile 24 saat arasında olmalıdır.")
+        if not (1 <= num_shifts <= 3):
+            raise ValueError("Vardiya sayısı 1 ile 3 arasında olmalıdır.")
+        if not (1 <= working_days_per_week <= 7):
+            raise ValueError("Haftalık çalışma günü 1 ile 7 arasında olmalıdır.")
+        if not (1 <= num_production_lines <= 10):
+            raise ValueError("Üretim hattı sayısı 1 ile 10 arasında olmalıdır.")
+        if daily_target <= 0 or daily_target > 500_000:
+            raise ValueError("Günlük üretim hedefi 1 ile 500.000 arasında olmalıdır.")
+        if not (0.25 <= speed_multiplier <= 1.5):
+            raise ValueError("Üretim hızı çarpanı 0.25 ile 1.5 arasında olmalıdır.")
+        if initial_production_qty < 0 or storage_capacity <= 0:
+            raise ValueError("Başlangıç üretimi negatif olamaz, depo kapasitesi pozitif olmalıdır.")
+
+        self.settings.configured_hourly_capacity = round(float(configured_hourly_capacity), 1)
+        self.settings.shift_hours = int(shift_hours)
+        self.settings.num_shifts = int(num_shifts)
+        self.settings.working_days_per_week = int(working_days_per_week)
+        self.settings.num_production_lines = int(num_production_lines)
+        self.settings.daily_target = int(daily_target)
+        self.settings.speed_multiplier = round(float(speed_multiplier), 2)
+        self.settings.initial_production_qty = int(initial_production_qty)
+        self.settings.storage_capacity = round(float(storage_capacity), 1)
+        self._sync_stage_statuses()
+        self.save()
+
+    def configure_supplier_parameters(
+        self,
+        normal_delivery_time_hours: int,
+        supplier_delay_hours: int,
+        supplier_reliability: float,
+        ordering_cost: float,
+        min_order_qty: float,
+        max_order_qty: float,
+    ) -> None:
+        """Validate and update global supplier/procurement parameters."""
+        if not (1 <= normal_delivery_time_hours <= 72):
+            raise ValueError("Normal teslimat süresi 1 ile 72 saat arasında olmalıdır.")
+        if not (1 <= supplier_delay_hours <= 72):
+            raise ValueError("Gecikme süresi 1 ile 72 saat arasında olmalıdır.")
+        if not (0.1 <= supplier_reliability <= 1.0):
+            raise ValueError("Tedarikçi güvenilirliği %10 ile %100 (0.1 - 1.0) arasında olmalıdır.")
+        if ordering_cost < 0 or min_order_qty <= 0 or max_order_qty < min_order_qty:
+            raise ValueError("Sipariş maliyetleri ve miktar aralıkları tutarlı olmalıdır.")
+
+        self.settings.normal_delivery_time_hours = int(normal_delivery_time_hours)
+        self.settings.supplier_delay_hours = int(supplier_delay_hours)
+        self.settings.supplier_reliability = round(float(supplier_reliability), 2)
+        self.settings.ordering_cost = round(float(ordering_cost), 2)
+        self.settings.min_order_qty = round(float(min_order_qty), 1)
+        self.settings.max_order_qty = round(float(max_order_qty), 1)
+        for sup in self.suppliers:
+            sup.normal_lead_time_hours = int(normal_delivery_time_hours)
+            sup.delay_duration_hours = int(supplier_delay_hours)
+            sup.reliability = round(float(supplier_reliability), 2)
         self.save()
 
     def step_one_hour(self) -> HourlyProductionRecord:
         """Advance the factory simulation by exactly one operational hour."""
         next_hour = self.settings.current_hour + 1
+
+        # 1. Scheduled & periodic maintenance + probabilistic breakdowns
         self.machine_manager.apply_pre_step_maintenance(next_hour)
-        arrivals = self.inventory_manager.process_arriving_deliveries(next_hour)
-        if arrivals and not any(m.delivery_delayed for m in self.materials):
+        broken_now = self.machine_manager.process_stochastic_breakdowns(
+            next_hour, self.settings.random_seed
+        )
+        for mac in broken_now:
+            stage_name = self._get_stage_name(mac.stage_id)
+            self.incident_manager.record_incident(
+                title=f"{mac.name} Rastgele Arızası",
+                incident_type=INCIDENT_TYPE_MACHINE_FAILURE,
+                start_hour=next_hour,
+                affected_stage=stage_name,
+                details=f"{mac.machine_id} arıza olasılığı nedeniyle Saat {next_hour}'de durdu.",
+            )
+
+        # 2. Arriving standalone deliveries and formal purchase orders
+        arrivals_inv = self.inventory_manager.process_arriving_deliveries(next_hour)
+        arrivals_po = self.procurement_manager.process_hourly_procurement(next_hour)
+        if (arrivals_inv or arrivals_po) and not any(
+            m.delivery_delayed for m in self.materials
+        ):
             self.incident_manager.resolve_matching_incidents(
                 INCIDENT_TYPE_SUPPLIER_DELAY, next_hour
             )
 
+        # 3. Core production calculation
         prod_rec, qual_rec, new_movements = run_production_hour(
             settings=self.settings,
             stages=self.stages,
@@ -168,7 +297,7 @@ class FactorySimulator:
         self.save()
         return prod_rec
 
-    # --- Machine Monitoring & Control API ---
+    # --- Machine Monitoring & Configuration API ---
 
     def get_all_machine_details(self) -> List[Dict[str, Any]]:
         """Return structured details for all machines including stage names."""
@@ -177,6 +306,13 @@ class FactorySimulator:
     def get_machine_details(self, machine_id: str) -> Dict[str, Any]:
         """Return structured details for one machine."""
         return self.machine_manager.get_machine_details(machine_id, self.stages)
+
+    def configure_machine(self, machine_id: str, **kwargs: Any) -> Machine:
+        """Configure individual machine engineering parameters and persist."""
+        machine = self.machine_manager.configure_machine(machine_id=machine_id, **kwargs)
+        self._sync_stage_statuses()
+        self.save()
+        return machine
 
     def start_machine(self, machine_id: str) -> Machine:
         """Start an idle machine and persist updated factory state."""
@@ -225,23 +361,73 @@ class FactorySimulator:
         return stage_id
 
     def schedule_machine_maintenance(
-        self, machine_id: str, target_hour: Optional[int] = None
+        self,
+        machine_id: str,
+        target_hour: Optional[int] = None,
+        maintenance_type: str = "Önleyici Bakım",
     ) -> Machine:
-        """Schedule preventive maintenance immediately or for a future hour."""
+        """Schedule preventive/corrective maintenance immediately or at a future hour."""
         machine = self.machine_manager.schedule_maintenance(
             machine_id=machine_id,
             target_hour=target_hour,
             current_hour=self.settings.current_hour,
+            maintenance_type=maintenance_type,
         )
         self._sync_stage_statuses()
         self.save()
         return machine
 
-    # --- Inventory Management API ---
+    # --- Inventory Management & CRUD API ---
 
     def get_inventory_summary(self) -> List[Dict[str, Any]]:
         """Return all raw materials with current status and delivery details."""
         return self.inventory_manager.list_materials_summary()
+
+    def get_inventory_kpis(self) -> Dict[str, Any]:
+        """Return inventory value, turnover, holding/shortage costs, and counts."""
+        return self.inventory_manager.calculate_inventory_kpis(
+            self.production_records, self.settings.storage_capacity
+        )
+
+    def add_new_material(self, **kwargs: Any) -> Material:
+        """Create a new raw material dynamically and persist."""
+        mat = self.inventory_manager.add_material(
+            hour=self.settings.current_hour, **kwargs
+        )
+        self.save()
+        return mat
+
+    def edit_material(self, original_material_id: str, **kwargs: Any) -> Material:
+        """Edit an existing material's parameters and persist."""
+        mat = self.inventory_manager.edit_material(
+            original_material_id=original_material_id,
+            hour=self.settings.current_hour,
+            **kwargs,
+        )
+        self.save()
+        return mat
+
+    def delete_material(self, material_id: str) -> str:
+        """Safely delete a material when not blocked by active orders."""
+        name = self.inventory_manager.delete_material(
+            material_id=material_id,
+            orders=self.orders,
+            hour=self.settings.current_hour,
+        )
+        self.save()
+        return name
+
+    def recalculate_material_rop(self, material_id: str) -> float:
+        """Recalculate material ROP from current hourly capacity and supplier lead time."""
+        mat = self.inventory_manager.get_material(material_id)
+        hourly_cap = max(1.0, self.settings.configured_hourly_capacity * self.settings.num_production_lines)
+        mat.reorder_point = calculate_reorder_point(
+            avg_hourly_demand=hourly_cap * mat.consumption_per_unit,
+            lead_time_hours=self.settings.normal_delivery_time_hours,
+            safety_stock=mat.safety_stock,
+        )
+        self.save()
+        return mat.reorder_point
 
     def add_material_stock(
         self, material_id: str, quantity: float, note: str = "Manuel stok girişi"
@@ -275,12 +461,17 @@ class FactorySimulator:
         return mat
 
     def simulate_supplier_delay(
-        self, material_id: str, delay_hours: int = 2
+        self, material_id: str, delay_hours: Optional[int] = None
     ) -> Material:
-        """Simulate a supplier delivery delay on the given material."""
+        """Simulate a supplier delivery delay using configurable delay duration."""
+        applied_delay = (
+            int(delay_hours)
+            if delay_hours is not None
+            else max(1, self.settings.supplier_delay_hours)
+        )
         mat = self.inventory_manager.simulate_supplier_delay(
             material_id=material_id,
-            delay_hours=delay_hours,
+            delay_hours=applied_delay,
             current_hour=self.settings.current_hour,
         )
         self.save()
@@ -294,10 +485,80 @@ class FactorySimulator:
         """Return recent stock movements newest first."""
         return self.inventory_manager.get_recent_movements(limit=limit)
 
+    # --- Procurement & Suppliers API ---
+
+    def create_purchase_order(
+        self,
+        supplier_id: str,
+        material_id: str,
+        quantity: float,
+        initial_status: str = PO_STATUS_ORDERED,
+        custom_lead_time_hours: Optional[int] = None,
+    ) -> PurchaseOrder:
+        """Create a formal purchase order and persist."""
+        po = self.procurement_manager.create_purchase_order(
+            supplier_id=supplier_id,
+            material_id=material_id,
+            quantity=quantity,
+            current_hour=self.settings.current_hour,
+            initial_status=initial_status,
+            custom_lead_time_hours=custom_lead_time_hours,
+        )
+        self.save()
+        return po
+
+    def approve_purchase_order(self, po_id: str) -> PurchaseOrder:
+        """Approve a pending/draft purchase order and persist."""
+        po = self.procurement_manager.approve_or_send_order(
+            po_id=po_id, current_hour=self.settings.current_hour
+        )
+        self.save()
+        return po
+
+    def cancel_purchase_order(self, po_id: str) -> PurchaseOrder:
+        """Cancel a non-delivered purchase order and persist."""
+        po = self.procurement_manager.cancel_order(
+            po_id=po_id, current_hour=self.settings.current_hour
+        )
+        self.save()
+        return po
+
+    def receive_purchase_order(
+        self, po_id: str, receive_quantity: Optional[float] = None
+    ) -> PurchaseOrder:
+        """Receive a purchase order into inventory once (prevents duplicates)."""
+        po = self.procurement_manager.receive_order(
+            po_id=po_id,
+            current_hour=self.settings.current_hour,
+            receive_quantity=receive_quantity,
+        )
+        if all(m.stock_status == STOCK_STATUS_OK for m in self.materials):
+            self.incident_manager.resolve_matching_incidents(
+                INCIDENT_TYPE_MATERIAL_SHORTAGE, self.settings.current_hour
+            )
+        self.save()
+        return po
+
+    def simulate_purchase_order_delay(
+        self, po_id: str, delay_hours: Optional[int] = None
+    ) -> PurchaseOrder:
+        """Simulate a delivery delay on a specific purchase order."""
+        po = self.procurement_manager.simulate_delay_on_order(
+            po_id=po_id,
+            current_hour=self.settings.current_hour,
+            delay_hours=delay_hours,
+        )
+        self.save()
+        return po
+
+    def get_supplier_performance(self) -> List[Dict[str, Any]]:
+        """Return supplier KPI performance summaries."""
+        return self.procurement_manager.get_supplier_performance()
+
     # --- Quality Control API ---
 
     def get_quality_summary(self) -> Dict[str, Any]:
-        """Return quality metrics, defect rate, quality rate, and defect breakdown."""
+        """Return FPY, defect rate, rework/scrap, COPQ, and Pareto breakdown."""
         return self.quality_manager.get_quality_summary()
 
     def set_defect_rate(self, rate: float) -> float:
@@ -319,6 +580,15 @@ class FactorySimulator:
             )
         self.save()
         return updated
+
+    def configure_quality_parameters(self, **kwargs: Any) -> None:
+        """Validate and update all central quality parameters."""
+        self.quality_manager.configure_quality_parameters(**kwargs)
+        if compute_effective_defect_rate(self.settings) <= 0.05:
+            self.incident_manager.resolve_matching_incidents(
+                INCIDENT_TYPE_HIGH_DEFECT, self.settings.current_hour
+            )
+        self.save()
 
     # --- Incident & Problem Scenarios API ---
 
@@ -382,12 +652,17 @@ class FactorySimulator:
         return incident
 
     def trigger_scenario_supplier_delay(
-        self, material_id: str = "MAT-01", delay_hours: int = 3
+        self, material_id: str = "MAT-01", delay_hours: Optional[int] = None
     ) -> Incident:
         """Scenario D: Delay incoming supplier replenishment."""
+        applied_delay = (
+            int(delay_hours)
+            if delay_hours is not None
+            else max(1, self.settings.supplier_delay_hours)
+        )
         mat = self.inventory_manager.simulate_supplier_delay(
             material_id=material_id,
-            delay_hours=delay_hours,
+            delay_hours=applied_delay,
             current_hour=self.settings.current_hour,
         )
         incident = self.incident_manager.record_incident(
@@ -396,7 +671,7 @@ class FactorySimulator:
             start_hour=self.settings.current_hour,
             affected_stage="Hammadde Kabul",
             details=(
-                f"{mat.name} teslimatı {delay_hours} saat gecikti "
+                f"{mat.name} teslimatı {applied_delay} saat gecikti "
                 f"(Yeni varış: Saat {mat.delivery_eta_hour})."
             ),
         )
@@ -405,12 +680,11 @@ class FactorySimulator:
 
     def trigger_scenario_multiple_problems(self) -> List[Incident]:
         """Scenario E: Activate machine failure, material shortage, and defect surge together."""
-        created = [
+        return [
             self.trigger_scenario_machine_failure("MAK-02"),
             self.trigger_scenario_material_shortage("MAT-01", target_stock=45.0),
             self.trigger_scenario_high_defect_rate(0.15),
         ]
-        return created
 
     def resolve_incident(self, incident_id: str) -> Incident:
         """Manually resolve an incident in the event log."""
@@ -428,7 +702,7 @@ class FactorySimulator:
         """Return all incidents ordered newest first."""
         return self.incident_manager.get_event_log()
 
-    # --- Management Decisions API ---
+    # --- Management Decisions & Scenario Analysis API ---
 
     def apply_management_decision(
         self,
@@ -455,15 +729,56 @@ class FactorySimulator:
         """Calculate delta metrics and verdict for a recorded decision."""
         return self.decision_manager.evaluate_comparison(record)
 
+    def run_and_save_scenario(self, config: ScenarioConfig) -> ScenarioResult:
+        """Run an isolated what-if scenario and save its result without mutating live state."""
+        result = run_isolated_scenario(self, config)
+        self.scenario_results = [
+            r for r in self.scenario_results if r.scenario_id != result.scenario_id
+        ]
+        self.scenario_results.append(result)
+        self.save()
+        return result
+
+    def clear_scenario_results(self) -> None:
+        """Clear saved what-if scenario comparison results."""
+        self.scenario_results = []
+        self.save()
+
+    # --- Capacity, Bottleneck & Summary KPIs ---
+
+    def get_bottleneck_info(self) -> Dict[str, Any]:
+        """Return current bottleneck stage, machine, and effective hourly capacity."""
+        stage_caps, _ = calculate_stage_capacities(
+            self.stages, self.machines, self.settings
+        )
+        stage_name, machine_label, cap = identify_bottleneck(
+            self.stages, self.machines, stage_caps
+        )
+        return {
+            "stage_name": stage_name,
+            "machine_label": machine_label,
+            "capacity_per_hour": round(cap * self.settings.speed_multiplier, 1),
+        }
+
     def get_current_hourly_capacity(self) -> float:
         """Return current theoretical hourly line capacity without advancing time."""
-        stage_caps, _ = calculate_stage_capacities(self.stages, self.machines)
+        stage_caps, _ = calculate_stage_capacities(
+            self.stages, self.machines, self.settings
+        )
         base_cap = min(stage_caps.values()) if stage_caps else 0.0
+        base_cap = min(
+            base_cap,
+            self.settings.inspection_capacity_per_hour
+            * max(1, self.settings.num_production_lines),
+        )
         return round(base_cap * self.settings.speed_multiplier, 1)
 
     def get_dashboard_summary(self) -> Dict[str, Any]:
-        """Compute all KPIs for the dashboard, reports, and AI context."""
-        total_actual = sum(r.actual_output for r in self.production_records)
+        """Compute all KPIs for the dashboard, OEE, finances, reports, and AI context."""
+        total_actual = (
+            sum(r.actual_output for r in self.production_records)
+            + self.settings.initial_production_qty
+        )
         total_accepted = sum(r.accepted_output for r in self.production_records)
         total_defective = sum(r.defective_output for r in self.production_records)
         total_planned_so_far = sum(r.planned_output for r in self.production_records)
@@ -490,14 +805,18 @@ class FactorySimulator:
             (running_machines / max(1, len(self.machines))) * 100.0, 1
         )
 
-        if total_actual > 0:
-            defect_rate_pct = round((total_defective / total_actual) * 100.0, 2)
-            quality_rate_pct = round((total_accepted / total_actual) * 100.0, 2)
+        inspected_total = sum(r.actual_output for r in self.production_records)
+        if inspected_total > 0:
+            defect_rate_pct = round((total_defective / inspected_total) * 100.0, 2)
+            quality_rate_pct = round((total_accepted / inspected_total) * 100.0, 2)
         else:
             defect_rate_pct = round(self.settings.base_defect_rate * 100.0, 2)
             quality_rate_pct = round(100.0 - defect_rate_pct, 2)
 
         total_stock_units = round(sum(m.current_stock for m in self.materials), 1)
+        total_stock_value = round(
+            sum(m.current_stock * m.unit_cost for m in self.materials), 2
+        )
         critical_materials = [
             m for m in self.materials if m.stock_status == STOCK_STATUS_CRITICAL
         ]
@@ -508,9 +827,38 @@ class FactorySimulator:
         total_material_cost = round(sum(r.material_cost for r in self.production_records), 2)
         total_operating_cost = round(sum(r.operating_cost for r in self.production_records), 2)
         total_defect_cost = round(sum(r.defect_cost for r in self.production_records), 2)
-        total_cost = round(total_material_cost + total_operating_cost + total_defect_cost, 2)
+        total_holding_cost = round(sum(r.holding_cost for r in self.production_records), 2)
+        total_shortage_cost = round(sum(r.shortage_cost for r in self.production_records), 2)
+        total_qc_cost = round(sum(q.qc_cost for q in self.quality_records), 2)
+        total_maintenance_cost = round(sum(m.maintenance_cost_total for m in self.machines), 2)
+        total_revenue = round(sum(r.revenue for r in self.production_records), 2)
+        total_cost = round(
+            total_material_cost
+            + total_operating_cost
+            + total_defect_cost
+            + total_holding_cost
+            + total_shortage_cost
+            + total_qc_cost
+            + total_maintenance_cost,
+            2,
+        )
+        contribution_margin = round(total_revenue - total_cost, 2)
+
+        # OEE Components
+        if self.production_records:
+            n_rec = len(self.production_records)
+            oee_avail = round(sum(r.oee_availability for r in self.production_records) / n_rec, 1)
+            oee_perf = round(sum(r.oee_performance for r in self.production_records) / n_rec, 1)
+            oee_qual = round(sum(r.oee_quality for r in self.production_records) / n_rec, 1)
+            oee_score = round((oee_avail / 100.0) * (oee_perf / 100.0) * (oee_qual / 100.0) * 100.0, 1)
+        else:
+            oee_avail = machine_availability
+            oee_perf = 100.0
+            oee_qual = quality_rate_pct
+            oee_score = round((oee_avail / 100.0) * (oee_qual / 100.0) * 100.0, 1)
 
         active_incidents = [i for i in self.incidents if i.status == INCIDENT_ACTIVE]
+        bottleneck = self.get_bottleneck_info()
 
         return {
             "current_hour": self.settings.current_hour,
@@ -519,6 +867,11 @@ class FactorySimulator:
             "accepted_production": total_accepted,
             "latest_hourly_output": latest_hourly_output,
             "current_hourly_capacity": self.get_current_hourly_capacity(),
+            "theoretical_capacity": round(
+                self.settings.configured_hourly_capacity
+                * max(1, self.settings.num_production_lines),
+                1,
+            ),
             "production_efficiency_pct": efficiency_pct,
             "completed_orders": completed_orders,
             "pending_orders": pending_orders,
@@ -527,11 +880,12 @@ class FactorySimulator:
             "total_machines": len(self.machines),
             "machine_availability_pct": machine_availability,
             "total_downtime_hours": total_downtime,
-            "total_inspected": total_actual,
+            "total_inspected": inspected_total,
             "defective_products": total_defective,
             "defect_rate_pct": defect_rate_pct,
             "quality_rate_pct": quality_rate_pct,
             "total_stock_units": total_stock_units,
+            "total_stock_value": total_stock_value,
             "critical_stock_count": len(critical_materials) + len(out_of_stock_materials),
             "critical_material_names": [m.name for m in critical_materials],
             "out_of_stock_names": [m.name for m in out_of_stock_materials],
@@ -539,5 +893,17 @@ class FactorySimulator:
             "total_material_cost": total_material_cost,
             "total_operating_cost": total_operating_cost,
             "total_defect_cost": total_defect_cost,
+            "total_holding_cost": total_holding_cost,
+            "total_shortage_cost": total_shortage_cost,
+            "total_qc_cost": total_qc_cost,
+            "total_maintenance_cost": total_maintenance_cost,
             "total_cost": total_cost,
+            "total_revenue": total_revenue,
+            "contribution_margin": contribution_margin,
+            "oee_availability_pct": oee_avail,
+            "oee_performance_pct": oee_perf,
+            "oee_quality_pct": oee_qual,
+            "oee_score_pct": oee_score,
+            "bottleneck_stage": bottleneck["stage_name"],
+            "bottleneck_machine": bottleneck["machine_label"],
         }

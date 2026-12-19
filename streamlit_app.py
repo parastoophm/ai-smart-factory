@@ -5,10 +5,13 @@ import streamlit as st
 from app.web.pages.ai_asistani import render_ai_asistani
 from app.web.pages.ana_panel import render_ana_panel
 from app.web.pages.ayarlar import render_ayarlar
+from app.web.pages.fabrika_parametreleri import render_fabrika_parametreleri
 from app.web.pages.kalite import render_kalite_kontrol
 from app.web.pages.makineler import render_makine_takibi
 from app.web.pages.olaylar import render_ariza_ve_olaylar
 from app.web.pages.raporlar import render_raporlar
+from app.web.pages.satinalma import render_satinalma_tedarik
+from app.web.pages.senaryolar import render_senaryo_analizi
 from app.web.pages.stok import render_stok_yonetimi
 from app.web.pages.uretim import render_uretim_yonetimi
 from app.web.session import (
@@ -26,11 +29,14 @@ from app.web.theme import (
 
 NAV_PAGES = [
     ("🏠  Ana Panel", "Ana Panel", render_ana_panel),
+    ("🏭  Fabrika Parametreleri", "Fabrika Parametreleri", render_fabrika_parametreleri),
     ("⚙  Üretim Yönetimi", "Üretim Yönetimi", render_uretim_yonetimi),
     ("🔧  Makine Takibi", "Makine Takibi", render_makine_takibi),
     ("📦  Stok Yönetimi", "Stok Yönetimi", render_stok_yonetimi),
+    ("🛒  Satın Alma ve Tedarik", "Satın Alma ve Tedarik", render_satinalma_tedarik),
     ("✅  Kalite Kontrol", "Kalite Kontrol", render_kalite_kontrol),
     ("⚠  Arıza ve Olaylar", "Arıza ve Olaylar", render_ariza_ve_olaylar),
+    ("🔬  Senaryo Analizi", "Senaryo Analizi", render_senaryo_analizi),
     ("🤖  AI Asistanı", "AI Asistanı", render_ai_asistani),
     ("📊  Raporlar", "Raporlar", render_raporlar),
     ("🛠  Ayarlar", "Ayarlar", render_ayarlar),
@@ -38,7 +44,7 @@ NAV_PAGES = [
 
 
 def _render_sidebar() -> str:
-    """Render sidebar navigation for all 9 application sections."""
+    """Render sidebar navigation for all application sections."""
     with st.sidebar:
         st.markdown("## AKILLI FABRİKA")
         st.caption("Koltuk Mekanizması Montaj Hattı")
@@ -52,7 +58,7 @@ def _render_sidebar() -> str:
                 st.rerun()
 
         st.divider()
-        st.caption("Otomobil Koltuk Mekanizması Simülatörü • Web Sürümü")
+        st.caption("Endüstri Mühendisliği Karar Destek Sistemi")
     return st.session_state.get("active_page", "Ana Panel")
 
 
@@ -116,7 +122,6 @@ def main() -> None:
             renderer(simulator)
             break
 
-    # Non-blocking automatic simulation tick when playback is active
     if st.session_state.get("auto_running", False) and not st.session_state.get("auto_paused", False):
         interval_sec = max(0.3, simulator.settings.simulation_tick_ms / 1000.0)
 
