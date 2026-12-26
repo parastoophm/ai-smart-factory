@@ -4,6 +4,7 @@ import pandas as pd
 import streamlit as st
 
 from app.simulation.factory import FactorySimulator
+from app.web.ui_helpers import run_action, show_flash
 from app.web.theme import (
     ACCENT_BLUE,
     STATUS_AMBER,
@@ -18,6 +19,7 @@ from app.web.theme import (
 def render_makine_takibi(simulator: FactorySimulator) -> None:
     """Render machine statuses, maintenance types, breakdown/repair, config, and charts."""
     st.subheader("Makine Takibi ve Bakım Yönetimi")
+    show_flash("makine_ekle")
     st.caption("Makine durumları, bireysel makine parametreleri, arıza geçmişi ve bakım planlama")
 
     details = simulator.get_all_machine_details()
@@ -174,3 +176,51 @@ def render_makine_takibi(simulator: FactorySimulator) -> None:
     style_axes(ax, "Makine Kullanılabilirliği ve Kullanım Oranları (%)", "%")
     fig.tight_layout(pad=1.2)
     st.pyplot(fig, width="stretch")
+
+    _render_add_remove_machine(simulator)
+
+
+def _render_add_remove_machine(simulator: FactorySimulator) -> None:
+    """Yeni (paralel) makine ekleme ve eklenen makineyi silme."""
+    page = "makine_ekle"
+    with st.expander("➕ Yeni Makine Ekle (paralel)"):
+        st.caption("Yeni makine, seçtiğiniz makineyle PARALEL çalışır: o istasyonun kapasitesini artırır ve "
+                   "asıl makine arızalansa bile istasyon durmaz. Makinenin çalışması için operatör gerekir.")
+        base_ids = [m.machine_id for m in simulator.machines if m.parallel_of is None]
+        names = {m.machine_id: m.name for m in simulator.machines}
+        base = st.selectbox("Hangi makineyle paralel çalışsın?", base_ids,
+                            format_func=lambda x: f"{x} — {names[x]}", key="mk_add_base")
+        base_machine = next(m for m in simulator.machines if m.machine_id == base)
+        c1, c2 = st.columns(2)
+        name = c1.text_input("Makine adı", value=f"{names[base]} 2", key=f"mk_add_name_{base}", max_chars=60)
+        cap = c2.number_input("Kapasite (adet/saat)", min_value=1.0, max_value=5000.0,
+                              value=float(base_machine.capacity_per_hour), step=5.0, key=f"mk_add_cap_{base}")
+        c3, c4 = st.columns(2)
+        cost = c3.number_input("Saatlik işletme maliyeti (TL)", min_value=0.0, max_value=100000.0,
+                               value=float(base_machine.hourly_operating_cost), step=10.0, key=f"mk_add_cost_{base}")
+        ops = c4.number_input("Gereken operatör", min_value=0, max_value=50,
+                              value=int(base_machine.required_operators), step=1, key=f"mk_add_ops_{base}")
+        crew = st.checkbox("Ekibini de işe al (gereken sayıda çalışan, standart ücretle)", value=True, key="mk_add_crew")
+        now = simulator.get_current_hourly_capacity()
+        after = simulator.preview_capacity_if_machine_added(base, float(cap), int(ops), crew)
+        st.caption(f"**Etki:** hat kapasitesi {now:.0f} → {after:.0f} adet/saat; "
+                   f"maliyet saatte +{cost:,.0f} TL" + (f" ve +{int(ops) * simulator.standard_hourly_wage:,.0f} TL ücret." if crew else "."))
+        cap_setting = simulator.settings.configured_hourly_capacity
+        if after <= now and now >= cap_setting:
+            st.info(f"Hat kapasitesi şu an merkezi kapasite ayarıyla ({cap_setting:.0f} ad/sa) sınırlı. "
+                    "Kazancı görmek için Fabrika Parametreleri sayfasından bu ayarı yükseltin.")
+        elif after <= now and not crew and ops > 0:
+            st.info("Makinede operatör olmadığı için kapasiteye katkısı yok. Çalışanlar sayfasından atama yapın.")
+        if st.button("Makineyi Ekle", width="stretch", key="mk_add_btn"):
+            run_action(page, lambda: simulator.add_machine(name, base, float(cap), float(cost), int(ops), crew),
+                       f"{name.strip()} eklendi.")
+
+    added = [m for m in simulator.machines if m.parallel_of is not None]
+    if added:
+        with st.expander("🗑 Eklenen Makineyi Sil"):
+            st.caption("Yalnızca sonradan eklenen makineler silinebilir. Ekibi boşta havuzuna döner.")
+            rid = st.selectbox("Silinecek makine", [m.machine_id for m in added], key="mk_rm_sel",
+                               format_func=lambda x: next(f"{m.machine_id} — {m.name}" for m in added if m.machine_id == x))
+            ok = st.checkbox("Silmeyi onaylıyorum", key="mk_rm_confirm")
+            if st.button("Makineyi Sil", width="stretch", key="mk_rm_btn", disabled=not ok):
+                run_action(page, lambda: simulator.remove_machine(rid), f"{rid} silindi.")

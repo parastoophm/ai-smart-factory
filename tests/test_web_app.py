@@ -8,9 +8,8 @@ from streamlit.testing.v1 import AppTest
 APP_PATH = Path(__file__).resolve().parents[1] / "streamlit_app.py"
 
 
-def test_web_app_loads_steps_navigates_and_runs_demo_flow(monkeypatch) -> None:
-    """Verify all 9 Streamlit pages, simulation stepping, incidents, AI, and settings."""
-    monkeypatch.setenv("AI_PROVIDER", "demo")
+def test_web_app_loads_steps_navigates_and_runs_demo_flow() -> None:
+    """Verify all Streamlit pages, simulation stepping, incidents, decisions, and settings."""
     at = AppTest.from_file(str(APP_PATH), default_timeout=45)
     at.run()
     assert not at.exception
@@ -32,7 +31,6 @@ def test_web_app_loads_steps_navigates_and_runs_demo_flow(monkeypatch) -> None:
         "Kalite Kontrol",
         "Arıza ve Olaylar",
         "Senaryo Analizi",
-        "AI Asistanı",
         "Raporlar",
         "Ayarlar",
         "Ana Panel",
@@ -51,13 +49,12 @@ def test_web_app_loads_steps_navigates_and_runs_demo_flow(monkeypatch) -> None:
     at.button(key="top_step").click().run()
     assert at.session_state["simulator"].production_records[-1].actual_output == 24
 
-    # Ask AI Assistant and apply recommended repair decision
-    at.sidebar.button(key="nav_AI Asistanı").click().run()
-    at.button(key="ai_run_btn").click().run()
-    assert not at.exception
-    assert at.session_state["ai_last_rec"].suggested_decision_code == "repair_machine"
-
-    at.button(key="ai_apply_btn").click().run()
+    # Apply the repair decision from Üretim Yönetimi
+    from app.simulation.decisions import DECISION_CATALOG
+    repair_label = next(label for code, label in DECISION_CATALOG if code == "repair_machine")
+    at.sidebar.button(key="nav_Üretim Yönetimi").click().run()
+    at.selectbox(key="mgmt_decision_select").set_value(repair_label)
+    next(b for b in at.button if b.label == "✓ Kararı Uygula").click().run()
     assert not at.exception
     assert at.session_state["simulator"].get_current_hourly_capacity() == 60.0
 

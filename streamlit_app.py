@@ -1,13 +1,14 @@
-"""Streamlit web entry point for AI Smart Factory Simulator."""
+"""Streamlit web entry point for the Smart Factory Simulator."""
 
 import streamlit as st
 
-from app.web.pages.ai_asistani import render_ai_asistani
 from app.web.pages.ana_panel import render_ana_panel
 from app.web.pages.ayarlar import render_ayarlar
+from app.web.pages.calisanlar import render_calisanlar
 from app.web.pages.fabrika_parametreleri import render_fabrika_parametreleri
 from app.web.pages.kalite import render_kalite_kontrol
 from app.web.pages.makineler import render_makine_takibi
+from app.web.pages.mamul_deposu import render_mamul_deposu
 from app.web.pages.olaylar import render_ariza_ve_olaylar
 from app.web.pages.raporlar import render_raporlar
 from app.web.pages.satinalma import render_satinalma_tedarik
@@ -22,6 +23,7 @@ from app.web.session import (
 from app.web.theme import (
     STATUS_AMBER,
     STATUS_GREEN,
+    STATUS_RED,
     TEXT_SECONDARY,
     inject_industrial_css,
 )
@@ -32,12 +34,13 @@ NAV_PAGES = [
     ("🏭  Fabrika Parametreleri", "Fabrika Parametreleri", render_fabrika_parametreleri),
     ("⚙  Üretim Yönetimi", "Üretim Yönetimi", render_uretim_yonetimi),
     ("🔧  Makine Takibi", "Makine Takibi", render_makine_takibi),
+    ("👷  Çalışanlar", "Çalışanlar", render_calisanlar),
     ("📦  Stok Yönetimi", "Stok Yönetimi", render_stok_yonetimi),
     ("🛒  Satın Alma ve Tedarik", "Satın Alma ve Tedarik", render_satinalma_tedarik),
+    ("🚚  Mamül Deposu ve Sevkiyat", "Mamül Deposu ve Sevkiyat", render_mamul_deposu),
     ("✅  Kalite Kontrol", "Kalite Kontrol", render_kalite_kontrol),
     ("⚠  Arıza ve Olaylar", "Arıza ve Olaylar", render_ariza_ve_olaylar),
     ("🔬  Senaryo Analizi", "Senaryo Analizi", render_senaryo_analizi),
-    ("🤖  AI Asistanı", "AI Asistanı", render_ai_asistani),
     ("📊  Raporlar", "Raporlar", render_raporlar),
     ("🛠  Ayarlar", "Ayarlar", render_ayarlar),
 ]
@@ -75,9 +78,11 @@ def _render_topbar(simulator) -> None:
         status_html = f'<span style="color:{STATUS_AMBER}; font-weight:600;">● Duraklatıldı</span>'
     else:
         status_html = f'<span style="color:{TEXT_SECONDARY}; font-weight:600;">● Hazır</span>'
+    if not simulator.factory_open:
+        status_html += f' &nbsp;|&nbsp; <span style="color:{STATUS_RED}; font-weight:700;">🔒 FABRİKA KAPALI</span>'
 
     with st.container():
-        left, right = st.columns([2.4, 2.2])
+        left, right = st.columns([2.2, 2.8])
         with left:
             st.markdown(
                 f'<div class="factory-topbar">'
@@ -87,7 +92,7 @@ def _render_topbar(simulator) -> None:
                 unsafe_allow_html=True,
             )
         with right:
-            b1, b2, b3, b4 = st.columns(4)
+            b1, b2, b3, b4, b5 = st.columns(5)
             if b1.button("▶ Başlat", width="stretch", key="top_start"):
                 st.session_state["auto_running"] = True
                 st.session_state["auto_paused"] = False
@@ -101,12 +106,19 @@ def _render_topbar(simulator) -> None:
             if b4.button("↺ Sıfırla", width="stretch", key="top_reset"):
                 reset_web_simulator()
                 st.rerun()
+            if simulator.factory_open:
+                if b5.button("🔒 Kapat", width="stretch", key="top_factory", help="Fabrikayı kapatır: üretim durur, saat işler."):
+                    simulator.close_factory()
+                    st.rerun()
+            elif b5.button("🔓 Aç", width="stretch", type="primary", key="top_factory", help="Fabrikayı yeniden açar."):
+                simulator.open_factory()
+                st.rerun()
 
 
 def main() -> None:
     """Configure and render the Streamlit Smart Factory Simulator application."""
     st.set_page_config(
-        page_title="AI Akıllı Fabrika Simülatörü",
+        page_title="Akıllı Fabrika Simülatörü",
         page_icon="🏭",
         layout="wide",
         initial_sidebar_state="expanded",

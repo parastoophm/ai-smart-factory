@@ -101,11 +101,17 @@ class Machine:
     maintenance_remaining_hours: int = 0
     breakdown_count: int = 0
     maintenance_cost_total: float = 0.0
+    # Çalışan ve paralel makine desteği (ek durum, ayrı tabloda saklanır)
+    required_operators: int = 0            # 0 = operatör şartı yok
+    staffing_factor: float = 1.0           # atanan / gereken (en çok 1.0); çalışan modülü günceller
+    parallel_of: Optional[str] = None      # doluysa: bu makine, adı geçen makineyle PARALEL çalışır
 
     @property
     def effective_capacity(self) -> float:
-        """Compute individual machine hourly capacity adjusted by operating speed."""
-        return round(self.capacity_per_hour * max(0.1, self.operating_speed), 2)
+        """Compute individual machine hourly capacity adjusted by operating speed and staffing."""
+        return round(
+            self.capacity_per_hour * max(0.1, self.operating_speed) * self.staffing_factor, 2
+        )
 
 
 @dataclass

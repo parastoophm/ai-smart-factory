@@ -21,6 +21,41 @@ from app.data.models import (
 from app.simulation.quality import simulate_hourly_quality, split_rework_and_scrap
 
 
+def _parallel_stage_capacity(
+    stage: ProductionStage,
+    stage_machines: List[Machine],
+    num_lines: int,
+    cap_ceiling: float | None,
+    notes: List[str],
+) -> float:
+    """Aşamada paralel (sonradan eklenen) makine varsa kapasite hesabı.
+
+    Bir makine ve ona paralel eklenenler bir 'istasyon' oluşturur; istasyon kapasitesi
+    çalışan üyelerinin toplamıdır. İstasyonlar birbirinin ardından (seri) çalışır, bu yüzden
+    aşama kapasitesi en yavaş istasyondur. Bir istasyon tamamen durursa, eski kuralla
+    aynı şekilde %40 yedek/manuel destek varsayılır.
+    """
+    slots: Dict[str, List[Machine]] = {}
+    for m in stage_machines:
+        slots.setdefault(m.parallel_of or m.machine_id, []).append(m)
+    running_caps = [
+        sum(m.effective_capacity for m in members if m.status == MACHINE_STATUS_RUNNING)
+        for members in slots.values()
+    ]
+    nominal_caps = [sum(m.effective_capacity for m in members) for members in slots.values()]
+    up_slots = sum(1 for c in running_caps if c > 0)
+    total_slots = len(slots)
+    if up_slots == 0:
+        cap = 0.0
+        notes.append(f"{stage.name} durdu")
+    elif up_slots < total_slots:
+        cap = round(min(nominal_caps) * (up_slots / total_slots) * 0.8 * num_lines, 2)
+        notes.append(f"{stage.name} yavaşladı (bir istasyon çalışmıyor)")
+    else:
+        cap = min(running_caps) * num_lines
+    return min(cap, cap_ceiling) if cap_ceiling is not None else cap
+
+
 def calculate_stage_capacities(
     stages: List[ProductionStage],
     machines: List[Machine],
@@ -54,6 +89,12 @@ def calculate_stage_capacities(
                 bottleneck_notes.append(f"{stage.name} aşaması durduruldu")
             continue
 
+        if any(m.parallel_of for m in stage_machines):
+            stage_capacities[stage.stage_id] = _parallel_stage_capacity(
+                stage, stage_machines, num_lines, cap_ceiling, bottleneck_notes
+            )
+            continue
+
         running_machines = [
             m for m in stage_machines if m.status == MACHINE_STATUS_RUNNING
         ]
@@ -81,6 +122,11 @@ def calculate_stage_capacities(
             )
         else:
             min_running_cap = min(m.effective_capacity for m in running_machines)
+            for m in running_machines:
+                if m.staffing_factor < 1.0:
+                    bottleneck_notes.append(
+                        f"{m.name} personeli eksik (%{m.staffing_factor * 100:.0f} kapasite)"
+                    )
             eff = min(stage.capacity_per_hour, min_running_cap) * num_lines
             # When user configures higher hourly capacity in central config while
             # machines remain at baseline, line still cannot exceed real machine capacity.
@@ -100,8 +146,21 @@ def identify_bottleneck(
     if not stage_caps:
         return "Bilinmiyor", "-", 0.0
 
+    def natural_capacity(stage: ProductionStage) -> float:
+        """Capacity of the stage before the line-wide cap is applied.
+
+        Used only to break ties: when the configured line capacity clamps several
+        stages to the same value, the stage that is naturally slowest is the real
+        bottleneck (not simply the first stage in the list).
+        """
+        stage_machines = [m for m in machines if m.stage_id == stage.stage_id]
+        if stage_machines:
+            return min(m.capacity_per_hour for m in stage_machines)
+        return stage.capacity_per_hour
+
     bottleneck_stage = min(
-        stages, key=lambda s: (stage_caps.get(s.stage_id, 0.0), s.order_index)
+        stages,
+        key=lambda s: (stage_caps.get(s.stage_id, 0.0), natural_capacity(s), s.order_index),
     )
     cap = stage_caps.get(bottleneck_stage.stage_id, 0.0)
     stage_machines = [m for m in machines if m.stage_id == bottleneck_stage.stage_id]

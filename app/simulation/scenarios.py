@@ -94,6 +94,10 @@ def run_isolated_scenario(
         iso_sim.decision_records = []
         iso_sim.purchase_orders = []
         iso_sim.scenario_results = []
+        # Çalışan kadrosu da kopyalanır; yoksa what-if gerçek kadroyu görmezdi.
+        iso_sim.workers = copy.deepcopy(base_simulator.workers)
+        iso_sim.standard_hourly_wage = base_simulator.standard_hourly_wage
+        iso_sim.factory_open = True          # what-if her zaman açık fabrika varsayar
         iso_sim._rebuild_managers()
 
         # Apply scenario parameter overrides

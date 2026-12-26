@@ -164,7 +164,7 @@ def export_report_to_csv(simulator: "FactorySimulator", file_path: Path) -> Path
     with target.open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f, delimiter=";")
 
-        writer.writerow(["AI AKILLI FABRİKA SİMÜLATÖRÜ - KAPSAMLI YÖNETİM RAPORU"])
+        writer.writerow(["AKILLI FABRİKA SİMÜLATÖRÜ - KAPSAMLI YÖNETİM RAPORU"])
         writer.writerow(["Fabrika", simulator.settings.factory_name])
         writer.writerow(["Ürün", simulator.settings.product_name])
         writer.writerow(["Simülasyon Saati", summary["current_hour"]])

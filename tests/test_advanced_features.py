@@ -1,11 +1,9 @@
-"""Comprehensive tests for advanced configuration, CRUD, procurement, OEE, scenarios, and AI."""
+"""Comprehensive tests for advanced configuration, CRUD, procurement, OEE and scenarios."""
 
 from pathlib import Path
 
 import pytest
 
-from app.ai.assistant import FactoryAIAssistant
-from app.ai.prompts import build_factory_context
 from app.data.database import FactoryDatabase
 from app.data.models import (
     PO_STATUS_DELAYED,
@@ -201,11 +199,8 @@ def test_oee_quality_fpy_copq_and_persistence(tmp_path: Path) -> None:
     assert reloaded.quality_records[0].rework_count == rec.rework_count
 
 
-def test_isolated_scenario_analysis_and_reports_and_ai(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """Verify scenarios do not mutate live state, reports stay consistent, and AI reads new data."""
-    monkeypatch.setenv("AI_PROVIDER", "demo")
+def test_isolated_scenario_analysis_and_reports(tmp_path: Path) -> None:
+    """Verify scenarios do not mutate live state and reports stay consistent."""
     sim = _make_sim(tmp_path)
     sim.step_one_hour()
     live_hour_before = sim.settings.current_hour
@@ -247,12 +242,16 @@ def test_isolated_scenario_analysis_and_reports_and_ai(
     html_text = build_printable_html_report(sim)
     assert "Katkı Marjı" in html_text
 
-    # AI Assistant full context & new IE questions
-    ctx = build_factory_context(sim)
-    assert "supplier_performance" in ctx
-    assert len(ctx["scenario_results"]) == 2
-    assistant = FactoryAIAssistant(load_env=False)
-    r_cap = assistant.analyze(sim, "Üretim kapasitesi %20 artarsa ne olur?")
-    assert "Gerçek Veri" in r_cap.explanation
-    r_sup = assistant.analyze(sim, "Hangi tedarikçi düşük performans gösteriyor?")
-    assert r_sup.priority == "Yüksek"
+
+def test_bottleneck_is_the_naturally_slowest_stage_when_line_cap_ties_all_stages(tmp_path):
+    """Regression: in the default factory every stage is clamped to 60/h, so all stages tie.
+
+    The bottleneck must be Mekanik Montaj (its machines are the slowest), not the first stage.
+    """
+    from app.data.database import FactoryDatabase
+    from app.simulation.factory import FactorySimulator
+
+    sim = FactorySimulator(FactoryDatabase(str(tmp_path / "b.db")))
+    info = sim.get_bottleneck_info()
+    assert info["stage_name"] == "Mekanik Montaj"
+    assert "MAK-02" in info["machine_label"]

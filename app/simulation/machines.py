@@ -31,6 +31,63 @@ class MachineManager:
                 return machine
         raise ValueError(f"Makine bulunamadı: {machine_id}")
 
+    def add_parallel_machine(
+        self,
+        name: str,
+        parallel_of: str,
+        capacity_per_hour: float,
+        hourly_operating_cost: float,
+        required_operators: int,
+    ) -> Machine:
+        """Mevcut bir makineyle PARALEL çalışan yeni makine ekle (aşamanın kapasitesini artırır).
+
+        Arıza olasılığı, tamir ve bakım ayarları örnek alınan makineden kopyalanır;
+        sonradan Fabrika Parametreleri sayfasından değiştirilebilir.
+        """
+        base = self.get_machine(parallel_of)
+        if base.parallel_of is not None:
+            raise ValueError("Paralel bir makineye paralel makine eklenemez; asıl makineyi seçin.")
+        clean = (name or "").strip()
+        if not clean or len(clean) > 60:
+            raise ValueError("Makine adı boş olamaz ve 60 karakteri geçemez.")
+        if not isinstance(capacity_per_hour, (int, float)) or capacity_per_hour != capacity_per_hour \
+                or not 0 < capacity_per_hour <= 5000:
+            raise ValueError("Kapasite 0 ile 5000 adet/saat arasında olmalıdır.")
+        if not isinstance(hourly_operating_cost, (int, float)) or hourly_operating_cost != hourly_operating_cost \
+                or not 0 <= hourly_operating_cost <= 100000:
+            raise ValueError("Saatlik maliyet 0 ile 100000 TL arasında olmalıdır.")
+        if not isinstance(required_operators, int) or isinstance(required_operators, bool) \
+                or not 0 <= required_operators <= 50:
+            raise ValueError("Gereken operatör sayısı 0 ile 50 arasında tam sayı olmalıdır.")
+        used = [int(m.machine_id.split("-")[1]) for m in self.machines
+                if m.machine_id.startswith("MAK-") and m.machine_id.split("-")[1].isdigit()]
+        machine = Machine(
+            machine_id=f"MAK-{max(used, default=0) + 1:02d}",
+            name=clean,
+            stage_id=base.stage_id,
+            status=MACHINE_STATUS_RUNNING,
+            capacity_per_hour=float(capacity_per_hour),
+            hourly_operating_cost=float(hourly_operating_cost),
+            processing_time_min=round(60.0 / float(capacity_per_hour), 2),
+            operating_speed=base.operating_speed,
+            failure_probability=base.failure_probability,
+            avg_repair_hours=base.avg_repair_hours,
+            maintenance_duration_hours=base.maintenance_duration_hours,
+            maintenance_interval_hours=base.maintenance_interval_hours,
+            required_operators=required_operators,
+            parallel_of=parallel_of,
+        )
+        self.machines.append(machine)
+        return machine
+
+    def remove_added_machine(self, machine_id: str) -> Machine:
+        """Yalnızca sonradan eklenen (paralel) makineler silinebilir."""
+        machine = self.get_machine(machine_id)
+        if machine.parallel_of is None:
+            raise ValueError("Yalnızca sonradan eklenen paralel makineler silinebilir.")
+        self.machines.remove(machine)
+        return machine
+
     def list_machine_details(
         self, stages: Optional[List[ProductionStage]] = None
     ) -> List[Dict[str, Any]]:
@@ -99,6 +156,17 @@ class MachineManager:
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("Makine adı boş bırakılamaz.")
+
+        # İşlem süresi ve saatlik kapasite aynı gerçeğin iki yüzüdür: kapasite = 60 / süre.
+        # Hangisini değiştirdiyseniz diğeri ona göre güncellenir. İkisi birden değişirse
+        # (açıkça iki ayrı değer verilmişse) kapasite esas alınır ve süre ona uydurulur.
+        capacity_changed = abs(capacity_per_hour - machine.capacity_per_hour) > 1e-9
+        time_changed = abs(processing_time_min - machine.processing_time_min) > 1e-9
+        if time_changed and not capacity_changed and processing_time_min > 0:
+            capacity_per_hour = 60.0 / processing_time_min
+        elif capacity_changed and capacity_per_hour > 0:
+            processing_time_min = 60.0 / capacity_per_hour
+
         if capacity_per_hour <= 0 or capacity_per_hour > 5000:
             raise ValueError("Makine kapasitesi 1 ile 5.000 arasında olmalıdır.")
         if processing_time_min <= 0 or processing_time_min > 600:

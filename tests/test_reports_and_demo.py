@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-from app.ai.assistant import FactoryAIAssistant
 from app.data.database import FactoryDatabase
 from app.simulation.factory import FactorySimulator
 from app.simulation.reports import (
@@ -13,12 +12,10 @@ from app.simulation.reports import (
 
 
 def test_classroom_9_step_demonstration_flow_and_reports(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path,
 ) -> None:
     """Verify the complete 9-step classroom demo scenario and phase comparison."""
-    monkeypatch.setenv("AI_PROVIDER", "demo")
     sim = FactorySimulator(database=FactoryDatabase(db_path=tmp_path / "demo.db"))
-    assistant = FactoryAIAssistant(load_env=False)
 
     # STEP 1 & 2: Normal operations (Hours 1 & 2)
     r1 = sim.step_one_hour()
@@ -32,15 +29,10 @@ def test_classroom_9_step_demonstration_flow_and_reports(
     assert r3.actual_output == 24
     assert r3.downtime_hours > 0
 
-    # STEP 5 & 6: AI Assistant analyzes current problem and recommends repair
-    rec = assistant.analyze(
-        sim,
-        "Fabrikamızdaki mevcut üretim problemini analiz et ve en uygun çözümü öner.",
-    )
-    assert rec.suggested_decision_code == "repair_machine"
+    # STEP 5 & 6: Review the problem in the dashboard, choose the repair decision
 
-    # STEP 7 & 8: Apply recommended decision and observe recovered output
-    decision = sim.apply_management_decision(rec.suggested_decision_code)
+    # STEP 7 & 8: Apply the decision and observe recovered output
+    decision = sim.apply_management_decision("repair_machine")
     assert decision.before_metrics["hourly_capacity"] == 24.0
     assert decision.after_metrics["hourly_capacity"] == 60.0
 
@@ -62,6 +54,6 @@ def test_classroom_9_step_demonstration_flow_and_reports(
     csv_path = export_report_to_csv(sim, tmp_path / "rapor.csv")
     assert csv_path.exists()
     content = csv_path.read_text(encoding="utf-8-sig")
-    assert "AI AKILLI FABRİKA SİMÜLATÖRÜ" in content
+    assert "AKILLI FABRİKA SİMÜLATÖRÜ" in content
     assert "Problem Sırasında" in content
     assert "Makine Onarımı" in content

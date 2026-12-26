@@ -159,6 +159,7 @@ def render_fabrika_parametreleri(simulator: FactorySimulator) -> None:
             m_name = mc1.text_input("Makine Adı", value=mac.name)
             m_cap = mc2.number_input("Üretim Kapasitesi (ad/sa)", min_value=1.0, max_value=5000.0, value=float(mac.capacity_per_hour))
             m_proc = mc3.number_input("İşlem Süresi (dk/ad)", min_value=0.05, max_value=600.0, value=float(mac.processing_time_min), step=0.05)
+            st.caption("Kapasite = 60 ÷ işlem süresi. İkisinden birini değiştirirseniz diğeri otomatik güncellenir.")
 
             mc4, mc5, mc6 = st.columns(3)
             m_spd = mc4.slider("Çalışma Hızı Çarpanı", min_value=0.2, max_value=2.5, value=float(mac.operating_speed), step=0.05)

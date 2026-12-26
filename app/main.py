@@ -5,7 +5,6 @@ from typing import Any, Dict, Optional
 
 import customtkinter as ctk
 
-from app.dashboard.ai_page import AiAssistantPage
 from app.dashboard.incidents_page import IncidentsPage
 from app.dashboard.inventory_page import InventoryPage
 from app.dashboard.machine_page import MachinePage
@@ -43,7 +42,6 @@ class SmartFactoryApp(ctk.CTk):
         ("stok", "📦  Stok Yönetimi"),
         ("kalite", "✅  Kalite Kontrol"),
         ("olaylar", "⚠  Arıza ve Olaylar"),
-        ("ai", "🤖  AI Asistanı"),
         ("raporlar", "📊  Raporlar"),
         ("ayarlar", "🛠  Ayarlar"),
     ]
@@ -57,7 +55,7 @@ class SmartFactoryApp(ctk.CTk):
         self._after_job: Optional[str] = None
         self._current_page_key: str = "ana_panel"
 
-        self.title("AI Akıllı Fabrika Simülatörü — Otomobil Koltuk Mekanizması Montajı")
+        self.title("Akıllı Fabrika Simülatörü — Otomobil Koltuk Mekanizması Montajı")
         self.geometry("1380x840")
         self.minsize(1150, 720)
         self.configure(fg_color=BG_APP)
@@ -185,11 +183,6 @@ class SmartFactoryApp(ctk.CTk):
                 on_state_changed=self.refresh_all_views,
             ),
             "olaylar": IncidentsPage(
-                self.content_container,
-                self.simulator,
-                on_state_changed=self.refresh_all_views,
-            ),
-            "ai": AiAssistantPage(
                 self.content_container,
                 self.simulator,
                 on_state_changed=self.refresh_all_views,

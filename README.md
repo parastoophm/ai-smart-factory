@@ -1,6 +1,6 @@
-# AI Smart Factory Simulator
+# Smart Factory Simulator
 
-An interactive, AI-supported desktop manufacturing simulator for an **Automotive Seat Assembly (`Otomobil Koltuk Mekanizması Montajı`)** factory, developed in Python for Industrial Engineering decision-making demonstrations.
+An interactive manufacturing simulator (desktop and web) for an **Automotive Seat Assembly (`Otomobil Koltuk Mekanizması Montajı`)** factory, developed in Python for Industrial Engineering decision-making demonstrations.
 
 > **Language Design:** This repository documentation (`README.md`) is written in English, while the desktop application user interface is entirely in Turkish (`Türkiye Turkish`).
 
@@ -8,14 +8,13 @@ An interactive, AI-supported desktop manufacturing simulator for an **Automotive
 
 ## Project Description
 
-**AI Smart Factory Simulator** models an end-to-end automotive parts assembly line across six sequential production stages, five virtual machines, a bill-of-materials (BOM) inventory system, quality inspection, and operational incident simulation.
+**Smart Factory Simulator** models an end-to-end automotive parts assembly line across six sequential production stages, five virtual machines, a bill-of-materials (BOM) inventory system, quality inspection, and operational incident simulation.
 
 Rather than displaying static charts, every KPI is computed dynamically by a modular Python simulation engine:
 - Machine failures reduce stage capacity or halt the line and accumulate downtime.
 - Production consumes raw materials according to the product BOM; zero stock stops production.
 - Quality parameters determine accepted vs. defective units across four defect categories and calculate scrap/rework costs.
 - Management decisions modify the live simulation state and record calculated **before vs. after** KPI comparisons.
-- An integrated **AI Assistant** inspects structured live factory telemetry and provides Turkish problem diagnosis, priority levels, and actionable recommendations via **OpenAI / Anthropic Claude APIs** or a clearly labeled offline **Rule-Based Demo Mode**.
 
 ---
 
@@ -31,7 +30,10 @@ Rather than displaying static charts, every KPI is computed dynamically by a mod
 - **Incident & Problem Simulation (`Arıza ve Olaylar`)**: Trigger Scenarios A–E (Machine Failure, Material Shortage, High Defect Rate, Supplier Delay, and Simultaneous Multi-Problem Scenarios) with an interactive Event Log.
 - **Isolated What-If Scenario Analysis (`Senaryo Analizi`)**: Clone the factory into isolated temporary environments to compare baseline, capacity-expansion, or reliability-improvement scenarios without mutating the active simulation.
 - **Management Decision System**: Apply operational decisions (repair, stock replenishment, inspection boost, speed adjustment, preventive maintenance, urgent order priority, bottleneck capacity reallocation) and measure calculated before/after KPI deltas.
-- **AI Factory Assistant (`AI Asistanı`)**: Supports OpenAI API, Anthropic Claude API, and an offline Demo Mode grounded in full factory telemetry (OEE, bottleneck, procurement, FPY/COPQ, scenarios), clearly separating `[Gerçek Veri]`, `[Hesaplanan]`, and `[Tahmin]` with 1-click decision execution.
+- **Factory Open / Close**: Close the factory from the top bar (`🔒 Kapat`): production, material use and running cost stop while the clock, supplier deliveries and shipments continue. Planned closure hours are excluded from OEE but count against the daily target.
+- **Workforce (`Çalışanlar`)**: Every machine needs a number of operators; under-staffing slows the machine in proportion (`2 of 3 operators = 67%`). Hire, fire, and **manually reassign** workers (for example, send the crew of a failed machine elsewhere). Each action shows its capacity effect before you confirm.
+- **Finished Goods & Shipments (`Mamül Deposu ve Sevkiyat`)**: Finished-goods stock is always derived from accepted production minus shipments and manual withdrawals. Define destination factories (transit time, cost per unit), ship goods, cancel shipments in transit, and withdraw stock manually with a reason.
+- **Parallel Machines**: Add a machine that works in parallel with an existing one (`Makine Takibi`): it raises the station capacity and keeps the station running when the original machine fails. Machine processing time and capacity are linked (`capacity = 60 / processing time`).
 - **6-Category Reporting & Exports (`Raporlar`)**: Analyze Production, Inventory, Procurement, Machine, Quality, and Financial reports, compare **Before Problem / During Problem / After Decision**, filter by hour range, and export UTF-8 BOM CSV or printable HTML reports.
 - **SQLite Persistence & Schema Migrations**: Saves simulation state, suppliers, purchase orders, scenario results, history, incidents, and decision comparisons locally with automatic backward-compatible `ALTER TABLE` migrations.
 
@@ -43,8 +45,6 @@ Rather than displaying static charts, every KPI is computed dynamically by a mod
 - **Streamlit** — Interactive multi-page dark-navy web interface (`streamlit_app.py`)
 - **CustomTkinter 6.0** — Preserved dark-navy desktop UI (`run.py`)
 - **Matplotlib 3.11** — Embedded production, quality, Pareto, machine, inventory, scenario, and comparison charts
-- **python-dotenv** — Safe `.env` credential management
-- **OpenAI & Anthropic Python SDKs** — Optional live generative AI integration
 - **Pytest** — Automated unit, integration, desktop smoke, and Streamlit web UI testing
 
 ---
@@ -69,9 +69,6 @@ Rather than displaying static charts, every KPI is computed dynamically by a mod
    python -m pip install --upgrade pip
    pip install -r requirements.txt
    ```
-
-4. *(Optional)* **Configure AI API credentials:**
-   Copy `.env.example` to `.env` and fill in your API key (see [AI Integration](#ai-integration) below). Without `.env`, the app runs in offline **Demo Mode**.
 
 ---
 
@@ -103,12 +100,7 @@ To run the automated test suite (covering simulation, desktop UI, and Streamlit 
    - **Repository:** `parastoophm/ai-smart-factory`
    - **Branch:** `web` (or `main` once merged)
    - **Main file path:** `streamlit_app.py`
-4. Open **Advanced settings -> Secrets** and configure AI credentials if desired (see `.streamlit/secrets.toml.example`):
-   ```toml
-   AI_PROVIDER = "demo"
-   # Or set AI_PROVIDER = "openai" / "anthropic" with your API key
-   ```
-5. Click **Deploy**.
+4. No secrets or API keys are required. Click **Deploy**.
 
 ### Cloud Database, Persistence & PostgreSQL/Supabase Readiness
 - In the web version, each browser session receives an isolated SQLite database in the system temporary directory so concurrent visitors do not overwrite each other's factory state.
@@ -138,7 +130,7 @@ ai-smart-factory/
 │   ├── web/
 │   │   ├── session.py              # Isolated per-session SQLite DB & clock formatting
 │   │   ├── theme.py                # Dark-navy Streamlit CSS & KPI card helpers
-│   │   └── pages/                  # 12 Streamlit pages:
+│   │   └── pages/                  # 13 Streamlit pages:
 │   │       ├── ana_panel.py        # Main dashboard KPIs & charts
 │   │       ├── fabrika_parametreleri.py # Central A–E factory configuration
 │   │       ├── uretim.py           # Production planning, OEE, bottleneck & decisions
@@ -148,21 +140,17 @@ ai-smart-factory/
 │   │       ├── kalite.py           # Quality KPIs, FPY/COPQ & Pareto chart
 │   │       ├── olaylar.py          # Incident scenarios A–E & event log
 │   │       ├── senaryolar.py       # Isolated scenario comparison
-│   │       ├── ai_asistani.py      # AI decision support & 1-click decision apply
+│   │       ├── calisanlar.py       # Workforce: hire, fire, manual assignment
+│   │       ├── mamul_deposu.py     # Finished goods, destinations & shipments
 │   │       ├── raporlar.py         # 6-category reporting, CSV & HTML export
 │   │       └── ayarlar.py          # Global settings, reset & cloud DB notes
 │   ├── dashboard/                  # Preserved CustomTkinter desktop UI modules
-│   ├── ai/
-│   │   ├── prompts.py              # Structured JSON factory telemetry & Turkish prompts
-│   │   ├── recommendations.py      # Structured recommendation model & Demo Mode rules
-│   │   └── assistant.py            # OpenAI / Anthropic / Demo Mode integration
 │   └── data/
 │       ├── models.py               # Domain dataclasses & Turkish status constants
 │       ├── initial_data.py         # Baseline IE assumptions (marked with # VARSAYIM)
 │       └── database.py             # SQLite schema, safe migrations, save/load & reset
 ├── assets/                         # Screenshots and visual assets
 ├── tests/                          # Automated simulation, web, desktop & advanced feature tests
-├── .env.example                    # Safe environment variable template
 ├── .gitignore                      # Excludes .env, .venv, __pycache__, and *.db
 ├── requirements.txt                # Python dependencies
 ├── README.md                       # Project documentation
@@ -192,31 +180,11 @@ All capacity values (`60` units/hour bottleneck at Mechanical Assembly, `480` un
 2. Show production targets, machine statuses, inventory levels, and quality metrics.
 3. Open **Arıza ve Olaylar** and trigger **Senaryo A (Montaj Makinesi Arızası)**.
 4. Advance 1 hour and show the drop in output (`24 units/hr`) and increased downtime.
-5. Open **AI Asistanı** and ask: `"Fabrikamızdaki mevcut üretim problemini analiz et ve en uygun çözümü öner."`
-6. Review the AI's structured 5-part Turkish diagnosis and priority level.
-7. Click **`✓ Önerilen Yönetim Kararını Uygula`** to repair `MAK-02`.
+5. Open **Üretim Yönetimi**, read the bottleneck analysis and the suggested improvement.
+6. In **Yönetim Kararları**, choose the repair decision and click **`✓ Kararı Uygula`** to repair `MAK-02`.
+7. Review the calculated before / after KPI comparison.
 8. Advance 1 hour and confirm production recovers to `60 units/hr`.
 9. Open **Raporlar** to visually compare **Problem Öncesi**, **Problem Sırasında**, and **Karar Sonrası** performance and export the CSV report.
-
----
-
-## AI Integration
-
-Create a `.env` file in the project root (never commit `.env` to GitHub) based on `.env.example`:
-
-```env
-# Options: "demo", "openai", "anthropic"
-AI_PROVIDER=demo
-
-OPENAI_API_KEY=
-OPENAI_MODEL=gpt-4o-mini
-
-ANTHROPIC_API_KEY=
-ANTHROPIC_MODEL=claude-3-5-sonnet-latest
-```
-
-- **Live AI Mode:** Set `AI_PROVIDER=openai` (with `OPENAI_API_KEY`) or `AI_PROVIDER=anthropic` (with `ANTHROPIC_API_KEY`).
-- **Offline Demo Mode:** Leave `AI_PROVIDER=demo` or omit keys. The UI clearly labels this mode as **Demo Modu (Kural Tabanlı Analiz — Gerçek AI API Değil)** so it is never misrepresented as a generative AI model.
 
 ---
 
@@ -225,17 +193,17 @@ ANTHROPIC_MODEL=claude-3-5-sonnet-latest
 *(Add screenshots captured during your classroom preparation to `assets/` and link them below.)*
 
 - `assets/dashboard_ana_panel.png` — Main Dashboard (`Ana Panel`)
-- `assets/incidents_and_ai.png` — Incident Simulation & AI Assistant
+- `assets/incidents.png` — Incident Simulation
 - `assets/reports_comparison.png` — Before / During / After Performance Comparison
 
 ---
 
 ## Team Contribution
 
-Industrial Engineering University AI Project Team:
+Industrial Engineering University Project Team:
 
 | Team Member | Role & Contributions |
 |---|---|
 | **Student 1** | Simulation Engine, Industrial Engineering Assumptions, Management Decisions |
 | **Student 2** | Desktop UI/UX (CustomTkinter & Matplotlib Dashboards), Reporting & CSV Export |
-| **Student 3** | AI Assistant Integration (OpenAI/Anthropic + Demo Mode), SQLite Persistence & Testing |
+| **Student 3** | SQLite Persistence & Testing |

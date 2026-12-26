@@ -90,6 +90,11 @@ class FactoryDatabase:
                     random_seed INTEGER NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS extras (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS stages (
                     stage_id TEXT PRIMARY KEY,
                     order_index INTEGER NOT NULL,
@@ -329,8 +334,31 @@ class FactoryDatabase:
             row = conn.execute("SELECT COUNT(*) AS cnt FROM settings").fetchone()
             return bool(row and row["cnt"] > 0)
 
+    def save_extras(self, extras: Dict[str, Any]) -> None:
+        """Save extra state (workers, shipments, factory flags) as one JSON document."""
+        import json
+
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO extras (key, value) VALUES ('state', ?)",
+                (json.dumps(extras, ensure_ascii=False),),
+            )
+
+    def load_extras(self) -> Optional[Dict[str, Any]]:
+        """Return the saved extra state, or None if none exists (old database or fresh start)."""
+        import json
+
+        with self._connect() as conn:
+            row = conn.execute("SELECT value FROM extras WHERE key = 'state'").fetchone()
+        return json.loads(row["value"]) if row else None
+
+    def clear_extras(self) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM extras")
+
     def reset_to_initial_state(self) -> Dict[str, Any]:
         """Clear all tables and populate the factory with initial default data."""
+        self.clear_extras()
         self.save_full_state(
             settings=create_initial_settings(),
             stages=create_initial_stages(),

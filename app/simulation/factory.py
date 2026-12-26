@@ -5,9 +5,19 @@ inventory CRUD, formal procurement, machine/quality/incident/decision managers,
 isolated scenario analysis, and SQLite persistence.
 """
 
+import copy
+from dataclasses import asdict
 from typing import Any, Dict, List, Optional
 
 from app.data.database import FactoryDatabase
+from app.data.models_ext import (
+    FACTORY_CLOSED_REASON, FACTORY_CLOSURE_INCIDENT, Destination,
+    FinishedGoodsWithdrawal, Shipment, Worker,
+)
+from app.simulation.logistics import LogisticsManager, default_destinations
+from app.simulation.workforce import (
+    DEFAULT_CREW, STANDARD_HOURLY_WAGE, WorkforceManager, default_workers,
+)
 from app.data.models import (
     INCIDENT_ACTIVE,
     MACHINE_STATUS_FAILED,
@@ -51,6 +61,9 @@ from app.simulation.quality import QualityManager, compute_effective_defect_rate
 from app.simulation.scenarios import run_isolated_scenario
 
 
+DEFAULT_FG_CAPACITY = 5000.0
+
+
 class FactorySimulator:
     """Stateful factory simulation controller independent of the UI layer."""
 
@@ -74,6 +87,15 @@ class FactorySimulator:
         self.decision_records: List[DecisionRecord]
         self.scenario_results: List[ScenarioResult]
 
+        # Ek durum (ayrı tabloda saklanır): fabrika açık/kapalı, çalışanlar, sevkiyatlar
+        self.factory_open: bool = True
+        self.standard_hourly_wage: float = STANDARD_HOURLY_WAGE
+        self.fg_capacity: float = DEFAULT_FG_CAPACITY
+        self.workers: List[Worker] = []
+        self.destinations: List[Destination] = []
+        self.shipments: List[Shipment] = []
+        self.withdrawals: List[FinishedGoodsWithdrawal] = []
+
         self._load_state(self.db.load_full_state())
 
     def _load_state(self, state: Dict[str, Any]) -> None:
@@ -91,6 +113,7 @@ class FactorySimulator:
         self.quality_records = state["quality_records"]
         self.decision_records = state["decision_records"]
         self.scenario_results = state.get("scenario_results", [])
+        self._apply_extras(self.db.load_extras())
         self._rebuild_managers()
         self._sync_stage_statuses()
 
@@ -108,6 +131,12 @@ class FactorySimulator:
         self.quality_manager = QualityManager(self.settings, self.quality_records)
         self.incident_manager = IncidentManager(self.incidents)
         self.decision_manager = DecisionManager(self)
+        self.workforce = WorkforceManager(self.workers, self.machines, self.standard_hourly_wage)
+        self.logistics = LogisticsManager(
+            self.destinations, self.shipments, self.withdrawals,
+            self.production_records, self.settings,
+        )
+        self.workforce.apply_staffing()
 
     def _sync_stage_statuses(self) -> None:
         """Keep each production stage's status aligned with its machines."""
@@ -138,6 +167,7 @@ class FactorySimulator:
             purchase_orders=self.purchase_orders,
             scenario_results=self.scenario_results,
         )
+        self.db.save_extras(self._extras_to_dict())
 
     def start(self) -> None:
         """Start automatic simulation playback."""
@@ -253,6 +283,8 @@ class FactorySimulator:
     def step_one_hour(self) -> HourlyProductionRecord:
         """Advance the factory simulation by exactly one operational hour."""
         next_hour = self.settings.current_hour + 1
+        if not self.factory_open:
+            return self._run_closed_hour(next_hour)
 
         # 1. Scheduled & periodic maintenance + probabilistic breakdowns
         self.machine_manager.apply_pre_step_maintenance(next_hour)
@@ -291,11 +323,211 @@ class FactorySimulator:
         self.machine_manager.complete_post_step_maintenance(self.settings.current_hour)
         self._sync_stage_statuses()
 
+        # Standart ekip ücreti makine maliyetine dahildir; fazla/eksik çalışanın FARKI eklenir.
+        prod_rec.operating_cost = round(
+            max(0.0, prod_rec.operating_cost + self.workforce.labor_cost_delta_per_hour()), 2
+        )
+        self.logistics.process_arrivals(self.settings.current_hour)
+
         self.production_records.append(prod_rec)
         self.quality_records.append(qual_rec)
         self.stock_movements.extend(new_movements)
         self.save()
         return prod_rec
+
+    # --- Ek durumun saklanması (çalışanlar, sevkiyatlar, fabrika açık/kapalı) ---
+
+    def _extras_to_dict(self) -> Dict[str, Any]:
+        return {
+            "factory_open": self.factory_open,
+            "standard_hourly_wage": self.standard_hourly_wage,
+            "fg_capacity": self.fg_capacity,
+            "workers": [asdict(w) for w in self.workers],
+            "destinations": [asdict(d) for d in self.destinations],
+            "shipments": [asdict(x) for x in self.shipments],
+            "withdrawals": [asdict(x) for x in self.withdrawals],
+            "machine_extras": {
+                m.machine_id: {"required_operators": m.required_operators, "parallel_of": m.parallel_of}
+                for m in self.machines
+            },
+        }
+
+    def _apply_extras(self, extras: Optional[Dict[str, Any]]) -> None:
+        """Kayıtlı ek durumu uygula. Kayıt yoksa (eski veritabanı) varsayılanları kur."""
+        data = extras or {}
+        self.factory_open = bool(data.get("factory_open", True))
+        self.standard_hourly_wage = float(data.get("standard_hourly_wage", STANDARD_HOURLY_WAGE))
+        self.fg_capacity = float(data.get("fg_capacity", DEFAULT_FG_CAPACITY))
+        machine_extras = data.get("machine_extras", {})
+        for m in self.machines:
+            info = machine_extras.get(m.machine_id, {})
+            m.required_operators = int(info.get("required_operators", DEFAULT_CREW.get(m.machine_id, 0)))
+            m.parallel_of = info.get("parallel_of")
+            m.staffing_factor = 1.0
+        if "workers" in data:
+            self.workers = [Worker(**w) for w in data["workers"]]
+        else:
+            crew = {m.machine_id: m.required_operators for m in self.machines if m.required_operators > 0}
+            self.workers = default_workers(crew, self.standard_hourly_wage)
+        self.destinations = ([Destination(**d) for d in data["destinations"]]
+                             if "destinations" in data else default_destinations())
+        self.shipments = [Shipment(**x) for x in data.get("shipments", [])]
+        self.withdrawals = [FinishedGoodsWithdrawal(**x) for x in data.get("withdrawals", [])]
+
+    # --- Fabrikayı kapatma / açma ---
+
+    def close_factory(self) -> None:
+        """Fabrikayı kapat: üretim durur, saat işlemeye devam eder. Olay kaydına işlenir."""
+        if not self.factory_open:
+            raise ValueError("Fabrika zaten kapalı.")
+        self.factory_open = False
+        self.incident_manager.record_incident(
+            title="Fabrika Kapatıldı", incident_type=FACTORY_CLOSURE_INCIDENT,
+            start_hour=self.settings.current_hour, affected_stage="Tüm Hat",
+            details="Planlı kapanış: üretim, hammadde tüketimi ve işletme maliyeti durdu.",
+        )
+        self.save()
+
+    def open_factory(self) -> None:
+        if self.factory_open:
+            raise ValueError("Fabrika zaten açık.")
+        self.factory_open = True
+        self.incident_manager.resolve_matching_incidents(FACTORY_CLOSURE_INCIDENT, self.settings.current_hour)
+        self.save()
+
+    def _run_closed_hour(self, next_hour: int) -> HourlyProductionRecord:
+        """Kapalı bir saat: üretim yok, ama zaman geçer, teslimatlar ve sevkiyatlar ilerler."""
+        arrivals_inv = self.inventory_manager.process_arriving_deliveries(next_hour)
+        arrivals_po = self.procurement_manager.process_hourly_procurement(next_hour)
+        if (arrivals_inv or arrivals_po) and not any(m.delivery_delayed for m in self.materials):
+            self.incident_manager.resolve_matching_incidents(INCIDENT_TYPE_SUPPLIER_DELAY, next_hour)
+        self.settings.current_hour = next_hour
+        planned = int(round(self.settings.daily_target / max(1, self.settings.shift_hours * self.settings.num_shifts)))
+        holding = round(sum(max(0.0, m.current_stock) * m.holding_cost_per_unit_hour for m in self.materials), 2)
+        record = HourlyProductionRecord(
+            hour=next_hour, planned_output=planned, actual_output=0, accepted_output=0, defective_output=0,
+            downtime_hours=0.0, machine_availability=0.0, material_cost=0.0, operating_cost=0.0,
+            defect_cost=0.0, bottleneck_reason=FACTORY_CLOSED_REASON, theoretical_capacity=0.0,
+            available_capacity=0.0, oee_availability=0.0, oee_performance=0.0, oee_quality=100.0,
+            oee_score=0.0, holding_cost=holding,
+        )
+        quality = QualityRecord(hour=next_hour, inspected_count=0, accepted_count=0, defective_count=0)
+        self.logistics.process_arrivals(next_hour)
+        self.production_records.append(record)
+        self.quality_records.append(quality)
+        self.save()
+        return record
+
+    # --- Çalışanlar ---
+
+    def hire_worker(self, name: str, machine_id: Optional[str] = None, hourly_wage: Optional[float] = None) -> Worker:
+        worker = self.workforce.hire(name, machine_id, hourly_wage)
+        self.save()
+        return worker
+
+    def fire_worker(self, worker_id: str) -> Worker:
+        worker = self.workforce.fire(worker_id)
+        self.save()
+        return worker
+
+    def assign_worker(self, worker_id: str, machine_id: Optional[str]) -> Worker:
+        worker = self.workforce.assign(worker_id, machine_id)
+        self.save()
+        return worker
+
+    def set_worker_wage(self, worker_id: str, hourly_wage: float) -> Worker:
+        worker = self.workforce.set_wage(worker_id, hourly_wage)
+        self.save()
+        return worker
+
+    def set_required_operators(self, machine_id: str, count: int) -> Machine:
+        machine = self.workforce.set_required_operators(machine_id, count)
+        self.save()
+        return machine
+
+    def get_workforce_summary(self) -> Dict[str, float]:
+        return self.workforce.summary()
+
+    def preview_capacity_if_assignment(self, worker_id: str, machine_id: Optional[str]) -> float:
+        """What-if: bir çalışanı başka makineye gönderirsek hat kapasitesi ne olur? (Gerçek durum değişmez.)"""
+        machines, workers = copy.deepcopy(self.machines), copy.deepcopy(self.workers)
+        WorkforceManager(workers, machines, self.standard_hourly_wage).assign(worker_id, machine_id)
+        return self._hourly_capacity_for(machines)
+
+    def preview_capacity_if_fired(self, worker_id: str) -> float:
+        machines, workers = copy.deepcopy(self.machines), copy.deepcopy(self.workers)
+        WorkforceManager(workers, machines, self.standard_hourly_wage).fire(worker_id)
+        return self._hourly_capacity_for(machines)
+
+    def preview_capacity_if_hired(self, machine_id: str) -> float:
+        machines, workers = copy.deepcopy(self.machines), copy.deepcopy(self.workers)
+        WorkforceManager(workers, machines, self.standard_hourly_wage).hire("Önizleme", machine_id)
+        return self._hourly_capacity_for(machines)
+
+    # --- Yeni (paralel) makine ---
+
+    def add_machine(self, name: str, parallel_of: str, capacity_per_hour: float,
+                    hourly_operating_cost: float, required_operators: int, hire_crew: bool = True) -> Machine:
+        """Mevcut bir makineyle paralel çalışan yeni makine ekle. İsterseniz ekibini de işe alır."""
+        machine = self.machine_manager.add_parallel_machine(
+            name, parallel_of, capacity_per_hour, hourly_operating_cost, required_operators)
+        if hire_crew:
+            for i in range(required_operators):
+                self.workforce.hire(f"{machine.machine_id} Operatörü {i + 1}", machine.machine_id)
+        self.workforce.apply_staffing()
+        self._sync_stage_statuses()
+        self.save()
+        return machine
+
+    def remove_machine(self, machine_id: str) -> Machine:
+        machine = self.machine_manager.remove_added_machine(machine_id)
+        self.workforce.release_machine(machine_id)
+        self.workforce.apply_staffing()
+        self._sync_stage_statuses()
+        self.save()
+        return machine
+
+    def preview_capacity_if_machine_added(self, parallel_of: str, capacity_per_hour: float,
+                                          required_operators: int, with_crew: bool) -> float:
+        machines = copy.deepcopy(self.machines)
+        manager = MachineManager(machines)
+        new = manager.add_parallel_machine("Önizleme", parallel_of, capacity_per_hour, 0.0, required_operators)
+        new.staffing_factor = 1.0 if (with_crew or required_operators == 0) else 0.0
+        return self._hourly_capacity_for(machines)
+
+    # --- Mamül deposu ve sevkiyat ---
+
+    def get_logistics_summary(self) -> Dict[str, float]:
+        return self.logistics.summary(self.fg_capacity)
+
+    def add_destination(self, name: str, transit_hours: int, cost_per_unit: float) -> Destination:
+        dest = self.logistics.add_destination(name, transit_hours, cost_per_unit)
+        self.save()
+        return dest
+
+    def edit_destination(self, destination_id: str, name: str, transit_hours: int, cost_per_unit: float) -> Destination:
+        dest = self.logistics.edit_destination(destination_id, name, transit_hours, cost_per_unit)
+        self.save()
+        return dest
+
+    def delete_destination(self, destination_id: str) -> None:
+        self.logistics.delete_destination(destination_id)
+        self.save()
+
+    def create_shipment(self, destination_id: str, quantity: int) -> Shipment:
+        shipment = self.logistics.create_shipment(destination_id, quantity, self.settings.current_hour)
+        self.save()
+        return shipment
+
+    def cancel_shipment(self, shipment_id: str) -> Shipment:
+        shipment = self.logistics.cancel_shipment(shipment_id)
+        self.save()
+        return shipment
+
+    def withdraw_finished_goods(self, quantity: int, reason: str) -> FinishedGoodsWithdrawal:
+        record = self.logistics.withdraw(quantity, reason, self.settings.current_hour)
+        self.save()
+        return record
 
     # --- Machine Monitoring & Configuration API ---
 
@@ -760,11 +992,9 @@ class FactorySimulator:
             "capacity_per_hour": round(cap * self.settings.speed_multiplier, 1),
         }
 
-    def get_current_hourly_capacity(self) -> float:
-        """Return current theoretical hourly line capacity without advancing time."""
-        stage_caps, _ = calculate_stage_capacities(
-            self.stages, self.machines, self.settings
-        )
+    def _hourly_capacity_for(self, machines: List[Machine]) -> float:
+        """Line capacity (units/hour) for a given list of machines. Never changes any state."""
+        stage_caps, _ = calculate_stage_capacities(self.stages, machines, self.settings)
         base_cap = min(stage_caps.values()) if stage_caps else 0.0
         base_cap = min(
             base_cap,
@@ -772,6 +1002,19 @@ class FactorySimulator:
             * max(1, self.settings.num_production_lines),
         )
         return round(base_cap * self.settings.speed_multiplier, 1)
+
+    def get_current_hourly_capacity(self) -> float:
+        """Return current theoretical hourly line capacity without advancing time."""
+        return self._hourly_capacity_for(self.machines)
+
+    def preview_capacity_if_machine_status(self, machine_id: str, status: str) -> float:
+        """What-if: line capacity if one machine had `status`. The real factory is not changed."""
+        machines = copy.deepcopy(self.machines)
+        target = next((m for m in machines if m.machine_id == machine_id), None)
+        if target is None:
+            raise ValueError(f"Makine bulunamadı: {machine_id}")
+        target.status = status
+        return self._hourly_capacity_for(machines)
 
     def get_dashboard_summary(self) -> Dict[str, Any]:
         """Compute all KPIs for the dashboard, OEE, finances, reports, and AI context."""
@@ -832,8 +1075,10 @@ class FactorySimulator:
         total_qc_cost = round(sum(q.qc_cost for q in self.quality_records), 2)
         total_maintenance_cost = round(sum(m.maintenance_cost_total for m in self.machines), 2)
         total_revenue = round(sum(r.revenue for r in self.production_records), 2)
+        logistics = self.logistics.summary(self.fg_capacity)
         total_cost = round(
             total_material_cost
+            + logistics["total_logistics_cost"]
             + total_operating_cost
             + total_defect_cost
             + total_holding_cost
@@ -845,11 +1090,13 @@ class FactorySimulator:
         contribution_margin = round(total_revenue - total_cost, 2)
 
         # OEE Components
-        if self.production_records:
-            n_rec = len(self.production_records)
-            oee_avail = round(sum(r.oee_availability for r in self.production_records) / n_rec, 1)
-            oee_perf = round(sum(r.oee_performance for r in self.production_records) / n_rec, 1)
-            oee_qual = round(sum(r.oee_quality for r in self.production_records) / n_rec, 1)
+        # Planlı kapanış saatleri OEE'ye dahil edilmez (planlı duruş OEE dışıdır).
+        oee_records = [r for r in self.production_records if r.bottleneck_reason != FACTORY_CLOSED_REASON]
+        if oee_records:
+            n_rec = len(oee_records)
+            oee_avail = round(sum(r.oee_availability for r in oee_records) / n_rec, 1)
+            oee_perf = round(sum(r.oee_performance for r in oee_records) / n_rec, 1)
+            oee_qual = round(sum(r.oee_quality for r in oee_records) / n_rec, 1)
             oee_score = round((oee_avail / 100.0) * (oee_perf / 100.0) * (oee_qual / 100.0) * 100.0, 1)
         else:
             oee_avail = machine_availability
@@ -898,6 +1145,10 @@ class FactorySimulator:
             "total_qc_cost": total_qc_cost,
             "total_maintenance_cost": total_maintenance_cost,
             "total_cost": total_cost,
+            "factory_open": self.factory_open,
+            "total_workers": len(self.workers),
+            "idle_workers": len(self.workforce.idle_workers()),
+            **logistics,
             "total_revenue": total_revenue,
             "contribution_margin": contribution_margin,
             "oee_availability_pct": oee_avail,
