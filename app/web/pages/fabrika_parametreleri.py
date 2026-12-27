@@ -2,6 +2,7 @@
 
 import streamlit as st
 
+from app.simulation.machines import REPAIR_DISTRIBUTIONS
 from app.simulation.factory import FactorySimulator
 
 
@@ -170,6 +171,14 @@ def render_fabrika_parametreleri(simulator: FactorySimulator) -> None:
             m_mdur = mc7.number_input("Bakım Süresi (saat)", min_value=1, max_value=24, value=int(mac.maintenance_duration_hours))
             m_mint = mc8.number_input("Periyodik Bakım Aralığı (sa, 0=kapalı)", min_value=0, max_value=500, value=int(mac.maintenance_interval_hours))
             m_cost = mc9.number_input("Saatlik İşletme Maliyeti (TL)", min_value=0.0, max_value=50000.0, value=float(mac.hourly_operating_cost), step=10.0)
+            m_dist = st.selectbox(
+                "Onarım Süresi Dağılımı (rastgele arızalarda)", REPAIR_DISTRIBUTIONS,
+                index=REPAIR_DISTRIBUTIONS.index(mac.repair_distribution) if mac.repair_distribution in REPAIR_DISTRIBUTIONS else 0,
+                key=f"m_dist_{mac.machine_id}",
+                help="Sabit: her onarım tam ortalama süre sürer. Üstel: ortalaması bu süre olan üstel dağılım. "
+                     "Üçgen: ortalamanın %50 ile %150'si arasında, en olası değeri ortalama olan dağılım.")
+            st.caption("Rastgele arızalar, onarım süresi dolunca kendiliğinden onarılır. "
+                       "\"Arıza Oluştur\" ile yaptığınız arızalar ise elle onarılana kadar sürer.")
 
             if st.form_submit_button("💾 Makine Parametrelerini Kaydet", type="primary"):
                 try:
@@ -184,6 +193,7 @@ def render_fabrika_parametreleri(simulator: FactorySimulator) -> None:
                         maintenance_duration_hours=int(m_mdur),
                         maintenance_interval_hours=int(m_mint),
                         hourly_operating_cost=float(m_cost),
+                        repair_distribution=m_dist,
                     )
                     st.success(f"{mac.machine_id} parametreleri güncellendi.")
                     st.rerun()

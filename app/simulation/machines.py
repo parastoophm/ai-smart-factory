@@ -5,6 +5,7 @@ parameters and validates operational state transitions.
 """
 
 import random
+import zlib
 from typing import Any, Dict, List, Optional
 
 from app.data.models import (
@@ -16,6 +17,9 @@ from app.data.models import (
     Machine,
     ProductionStage,
 )
+
+
+REPAIR_DISTRIBUTIONS = ("Sabit", "Üstel", "Üçgen")
 
 
 class MachineManager:
@@ -150,9 +154,12 @@ class MachineManager:
         maintenance_duration_hours: int,
         maintenance_interval_hours: int,
         hourly_operating_cost: float,
+        repair_distribution: Optional[str] = None,
     ) -> Machine:
         """Update configurable engineering parameters for an individual machine."""
         machine = self.get_machine(machine_id)
+        if repair_distribution is not None and repair_distribution not in REPAIR_DISTRIBUTIONS:
+            raise ValueError("Onarım süresi dağılımı Sabit, Üstel veya Üçgen olmalıdır.")
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("Makine adı boş bırakılamaz.")
@@ -193,6 +200,8 @@ class MachineManager:
         machine.maintenance_duration_hours = int(maintenance_duration_hours)
         machine.maintenance_interval_hours = int(maintenance_interval_hours)
         machine.hourly_operating_cost = round(float(hourly_operating_cost), 2)
+        if repair_distribution is not None:
+            machine.repair_distribution = repair_distribution
         return machine
 
     def start_machine(self, machine_id: str) -> Machine:
@@ -238,6 +247,7 @@ class MachineManager:
         machine.current_utilization = 0.0
         machine.maintenance_status = "Onarım Gerekli (Arızi)"
         machine.repair_remaining_hours = max(1, machine.avg_repair_hours)
+        machine.auto_repair_hour = None            # elle/anlık arıza: elle onarılır
         return machine
 
     def repair_machine(self, machine_id: str) -> Machine:
@@ -253,6 +263,7 @@ class MachineManager:
         machine.maintenance_status = "Normal"
         machine.scheduled_maintenance_hour = None
         machine.repair_remaining_hours = 0
+        machine.auto_repair_hour = None
         machine.maintenance_remaining_hours = 0
         return machine
 
@@ -287,10 +298,33 @@ class MachineManager:
             machine.maintenance_status = f"Saat {target_hour} Bakım Planlı"
         return machine
 
+    def sample_repair_hours(self, machine: Machine, seed: int, hour: int) -> int:
+        """Rastgele arıza için onarım süresini (saat, en az 1) seçilen dağılımdan çek.
+
+        Ortalama her dağılımda avg_repair_hours değerine eşittir:
+          Sabit : her seferinde tam ortalama
+          Üstel : ortalaması m olan üstel dağılım
+          Üçgen : en az 0,5m, en çok 1,5m, mod m olan üçgen dağılım (ortalama m)
+        Bu akış, arıza zamanını belirleyen akıştan AYRIDIR; böylece bağımsız kalır.
+        """
+        mean = max(1, machine.avg_repair_hours)
+        rng = random.Random(seed * 131 + hour * 17 + zlib.crc32(machine.machine_id.encode()))
+        if machine.repair_distribution == "Üstel":
+            value = rng.expovariate(1.0 / mean)
+        elif machine.repair_distribution == "Üçgen":
+            value = rng.triangular(0.5 * mean, 1.5 * mean, mean)
+        else:
+            value = float(mean)
+        return max(1, int(round(value)))
+
     def process_stochastic_breakdowns(
         self, next_hour: int, seed: int
     ) -> List[Machine]:
-        """Trigger seeded random machine breakdowns based on failure_probability."""
+        """Trigger seeded random machine breakdowns based on failure_probability.
+
+        Rastgele arızalar, örneklenen onarım süresi dolunca OTOMATİK onarılır.
+        (Elle oluşturulan arızalar eskisi gibi elle onarılana kadar sürer.)
+        """
         failed_now: List[Machine] = []
         rng = random.Random(seed * 97 + next_hour * 313)
         for machine in self.machines:
@@ -300,8 +334,24 @@ class MachineManager:
             ):
                 if rng.random() < machine.failure_probability:
                     self.trigger_failure(machine.machine_id)
+                    hours = self.sample_repair_hours(machine, seed, next_hour)
+                    machine.repair_remaining_hours = hours
+                    machine.auto_repair_hour = next_hour + hours
                     failed_now.append(machine)
         return failed_now
+
+    def process_auto_repairs(self, next_hour: int) -> List[Machine]:
+        """Onarım süresi dolan rastgele arızalı makineleri tekrar çalıştır."""
+        repaired: List[Machine] = []
+        for machine in self.machines:
+            if (
+                machine.status == MACHINE_STATUS_FAILED
+                and machine.auto_repair_hour is not None
+                and next_hour >= machine.auto_repair_hour
+            ):
+                self.repair_machine(machine.machine_id)
+                repaired.append(machine)
+        return repaired
 
     def apply_pre_step_maintenance(self, next_hour: int) -> List[str]:
         """Activate scheduled or periodic preventive maintenance at `next_hour`."""

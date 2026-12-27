@@ -288,6 +288,9 @@ class FactorySimulator:
 
         # 1. Scheduled & periodic maintenance + probabilistic breakdowns
         self.machine_manager.apply_pre_step_maintenance(next_hour)
+        for repaired in self.machine_manager.process_auto_repairs(next_hour):
+            self._close_failure_incident_if_stage_recovered(repaired, next_hour)
+        self._sync_stage_statuses()
         broken_now = self.machine_manager.process_stochastic_breakdowns(
             next_hour, self.settings.random_seed
         )
@@ -347,7 +350,10 @@ class FactorySimulator:
             "shipments": [asdict(x) for x in self.shipments],
             "withdrawals": [asdict(x) for x in self.withdrawals],
             "machine_extras": {
-                m.machine_id: {"required_operators": m.required_operators, "parallel_of": m.parallel_of}
+                m.machine_id: {
+                    "required_operators": m.required_operators, "parallel_of": m.parallel_of,
+                    "repair_distribution": m.repair_distribution, "auto_repair_hour": m.auto_repair_hour,
+                }
                 for m in self.machines
             },
         }
@@ -363,6 +369,8 @@ class FactorySimulator:
             info = machine_extras.get(m.machine_id, {})
             m.required_operators = int(info.get("required_operators", DEFAULT_CREW.get(m.machine_id, 0)))
             m.parallel_of = info.get("parallel_of")
+            m.repair_distribution = info.get("repair_distribution", "Sabit")
+            m.auto_repair_hour = info.get("auto_repair_hour")
             m.staffing_factor = 1.0
         if "workers" in data:
             self.workers = [Worker(**w) for w in data["workers"]]
@@ -567,10 +575,8 @@ class FactorySimulator:
         self.save()
         return machine
 
-    def repair_machine(self, machine_id: str) -> Machine:
-        """Repair a failed machine and restore its operational capacity."""
-        machine = self.machine_manager.repair_machine(machine_id)
-        self._sync_stage_statuses()
+    def _close_failure_incident_if_stage_recovered(self, machine: Machine, hour: int) -> None:
+        """Aşamada başka arızalı makine kalmadıysa o aşamanın arıza olayını kapat."""
         stage_name = self._get_stage_name(machine.stage_id)
         stage_still_failed = any(
             m.stage_id == machine.stage_id and m.status == MACHINE_STATUS_FAILED
@@ -578,10 +584,14 @@ class FactorySimulator:
         )
         if not stage_still_failed:
             self.incident_manager.resolve_matching_incidents(
-                INCIDENT_TYPE_MACHINE_FAILURE,
-                self.settings.current_hour,
-                affected_stage=stage_name,
+                INCIDENT_TYPE_MACHINE_FAILURE, hour, affected_stage=stage_name,
             )
+
+    def repair_machine(self, machine_id: str) -> Machine:
+        """Repair a failed machine and restore its operational capacity."""
+        machine = self.machine_manager.repair_machine(machine_id)
+        self._sync_stage_statuses()
+        self._close_failure_incident_if_stage_recovered(machine, self.settings.current_hour)
         self.save()
         return machine
 

@@ -105,6 +105,8 @@ class Machine:
     required_operators: int = 0            # 0 = operatör şartı yok
     staffing_factor: float = 1.0           # atanan / gereken (en çok 1.0); çalışan modülü günceller
     parallel_of: Optional[str] = None      # doluysa: bu makine, adı geçen makineyle PARALEL çalışır
+    repair_distribution: str = "Sabit"      # rastgele arızada onarım süresi dağılımı: Sabit / Üstel / Üçgen
+    auto_repair_hour: Optional[int] = None  # rastgele arıza sonrası otomatik onarımın bitiş saati
 
     @property
     def effective_capacity(self) -> float:

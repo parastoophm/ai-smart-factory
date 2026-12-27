@@ -11,6 +11,7 @@ from app.web.pages.makineler import render_makine_takibi
 from app.web.pages.mamul_deposu import render_mamul_deposu
 from app.web.pages.olaylar import render_ariza_ve_olaylar
 from app.web.pages.raporlar import render_raporlar
+from app.web.pages.cikti_analizi import render_cikti_analizi
 from app.web.pages.satinalma import render_satinalma_tedarik
 from app.web.pages.senaryolar import render_senaryo_analizi
 from app.web.pages.stok import render_stok_yonetimi
@@ -42,6 +43,7 @@ NAV_PAGES = [
     ("⚠  Arıza ve Olaylar", "Arıza ve Olaylar", render_ariza_ve_olaylar),
     ("🔬  Senaryo Analizi", "Senaryo Analizi", render_senaryo_analizi),
     ("📊  Raporlar", "Raporlar", render_raporlar),
+    ("📈  Çıktı Analizi", "Çıktı Analizi", render_cikti_analizi),
     ("🛠  Ayarlar", "Ayarlar", render_ayarlar),
 ]
 

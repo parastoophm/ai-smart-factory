@@ -33,6 +33,8 @@ Rather than displaying static charts, every KPI is computed dynamically by a mod
 - **Factory Open / Close**: Close the factory from the top bar (`🔒 Kapat`): production, material use and running cost stop while the clock, supplier deliveries and shipments continue. Planned closure hours are excluded from OEE but count against the daily target.
 - **Workforce (`Çalışanlar`)**: Every machine needs a number of operators; under-staffing slows the machine in proportion (`2 of 3 operators = 67%`). Hire, fire, and **manually reassign** workers (for example, send the crew of a failed machine elsewhere). Each action shows its capacity effect before you confirm.
 - **Finished Goods & Shipments (`Mamül Deposu ve Sevkiyat`)**: Finished-goods stock is always derived from accepted production minus shipments and manual withdrawals. Define destination factories (transit time, cost per unit), ship goods, cancel shipments in transit, and withdraw stock manually with a reason.
+- **Stochastic Failures & Repairs**: Random breakdowns (hourly failure probability per machine) are now repaired automatically after a sampled repair time (`Sabit`, `Üstel` or `Üçgen` distribution, mean = average repair time). Failures you create with the *Arıza Oluştur* button still stay until you repair them manually.
+- **Output Analysis (`Çıktı Analizi`)**: Runs independent replications of one or more scenarios (different random seeds, common random numbers across scenarios), reports mean, standard deviation and t-based confidence intervals, computes the number of replications needed for a target precision, and compares alternatives with a paired confidence interval (Bonferroni-corrected). Supports terminating (default) and steady-state analysis with a warm-up period. The live factory is never touched.
 - **Parallel Machines**: Add a machine that works in parallel with an existing one (`Makine Takibi`): it raises the station capacity and keeps the station running when the original machine fails. Machine processing time and capacity are linked (`capacity = 60 / processing time`).
 - **6-Category Reporting & Exports (`Raporlar`)**: Analyze Production, Inventory, Procurement, Machine, Quality, and Financial reports, compare **Before Problem / During Problem / After Decision**, filter by hour range, and export UTF-8 BOM CSV or printable HTML reports.
 - **SQLite Persistence & Schema Migrations**: Saves simulation state, suppliers, purchase orders, scenario results, history, incidents, and decision comparisons locally with automatic backward-compatible `ALTER TABLE` migrations.
@@ -130,7 +132,7 @@ ai-smart-factory/
 │   ├── web/
 │   │   ├── session.py              # Isolated per-session SQLite DB & clock formatting
 │   │   ├── theme.py                # Dark-navy Streamlit CSS & KPI card helpers
-│   │   └── pages/                  # 13 Streamlit pages:
+│   │   └── pages/                  # 14 Streamlit pages:
 │   │       ├── ana_panel.py        # Main dashboard KPIs & charts
 │   │       ├── fabrika_parametreleri.py # Central A–E factory configuration
 │   │       ├── uretim.py           # Production planning, OEE, bottleneck & decisions
