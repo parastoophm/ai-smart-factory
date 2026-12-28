@@ -207,3 +207,73 @@ def render_cikti_analizi(simulator: FactorySimulator) -> None:
                    KPI_DEFINITIONS[chart_kpi].unit)
         st.pyplot(fig, width="stretch")
     _download(summary_df, "Özet tabloyu CSV olarak indir", "cikti_analizi_ozet.csv", "ca_dl_sum")
+        # ---------------------------------------------------------------- 8. Simio-tarzı Pivot, Ham Veri, Yönetişim ve Tornado
+    from app.simulation.simio_exports import (
+        build_pivot_rows,
+        governance_report,
+        replications_to_csv,
+        run_tornado_sensitivity,
+    )
+
+    st.divider()
+    st.markdown("**8) Simio Tarzı Pivot Grid ve Ham Tekrar Verisi**")
+    pivot_df = pd.DataFrame(build_pivot_rows(study, confidence))
+    st.dataframe(pivot_df, width="stretch", hide_index=True)
+
+    dl1, dl2 = st.columns(2)
+    with dl1:
+        _download(pivot_df, "Pivot Grid CSV indir", "pivot_summary.csv", "ca_dl_pivot")
+    with dl2:
+        raw_csv = replications_to_csv(study)
+        st.download_button(
+            "Ham Tekrar Verisi CSV indir",
+            ("\ufeff" + raw_csv).encode("utf-8"),
+            file_name="replications.csv",
+            mime="text/csv",
+            key="ca_dl_raw_reps",
+        )
+
+    st.markdown("**9) Model Yönetişimi ve Doğrulama Sınırları**")
+    gov = governance_report(study.scenarios)
+    st.warning(
+        "Açık Sınır: `supplier_reliability` parametresi arayüzde tanımlıdır ancak hesaplamaya dahil değildir. "
+        "Bu saatlik modelde entity bazlı `TimeInSystem` ve istasyon kuyruk tamponu metrikleri üretilmez."
+    )
+    with st.expander("Stokastik ve deterministik bileşen özeti"):
+        st.json(gov)
+
+    st.markdown("**10) Tornado Duyarlılık Analizi (±%20)**")
+    tornado_kpi = st.selectbox(
+        "Duyarlılık için ölçüt",
+        kpi_keys,
+        key="ca_tornado_kpi",
+        format_func=lambda k: f"{KPI_DEFINITIONS[k].label} ({KPI_DEFINITIONS[k].unit})",
+    )
+    if st.button("Tornado Analizini Çalıştır", key="ca_run_tornado"):
+        with st.spinner("Tornado duyarlılık koşuları çalışıyor..."):
+            tornado_rows = run_tornado_sensitivity(
+                study.scenarios[0],
+                kpi_key=tornado_kpi,
+                hours=study.hours,
+                warmup=study.warmup,
+                replications=min(study.replications, 15),
+                base_seed=study.base_seed,
+                pct_delta=0.20,
+            )
+        tornado_df = pd.DataFrame(tornado_rows)
+        st.dataframe(tornado_df, width="stretch", hide_index=True)
+
+        t_fig, t_ax = create_styled_figure((6.4, 3.0))
+        labels = [r["parametre"] for r in tornado_rows]
+        lows = [r["düşük_etki"] for r in tornado_rows]
+        highs = [r["yüksek_etki"] for r in tornado_rows]
+        t_ax.barh(labels, lows, color=STATUS_AMBER, label="-%20 değişim")
+        t_ax.barh(labels, highs, color=STATUS_GREEN, label="+%20 değişim")
+        t_ax.axvline(0, color=TEXT_SECONDARY, linewidth=1)
+        style_axes(
+            t_ax,
+            f"Tornado: {KPI_DEFINITIONS[tornado_kpi].label} üzerindeki etki ({study.scenarios[0].name})",
+            KPI_DEFINITIONS[tornado_kpi].unit,
+        )
+        t_ax.legend()
+        st.pyplot(t_fig, width="stretch")
