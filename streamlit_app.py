@@ -1,3 +1,4 @@
+from app.web.ui_polish import apply_industrial_polish
 """Streamlit web entry point for the Smart Factory Simulator."""
 
 import streamlit as st
