@@ -277,3 +277,42 @@ def render_cikti_analizi(simulator: FactorySimulator) -> None:
         )
         t_ax.legend()
         st.pyplot(t_fig, width="stretch")
+        st.divider()
+    st.markdown("**11) Hat Kuyruğu & Entity DES (SimPy — Araç Üretim Hattı)**")
+    from app.simulation.des_queue import des_metrics_to_rows, run_car_line_des
+
+    des_c1, des_c2, des_c3 = st.columns(3)
+    with des_c1:
+        interarrival = st.number_input(
+            "Geliş aralığı (saat/parça)", min_value=0.05, max_value=5.0, value=0.22, step=0.02, key="ca_des_arr"
+        )
+    with des_c2:
+        sim_hrs = st.number_input(
+            "Vardiya / simülasyon süresi (saat)", min_value=1.0, max_value=168.0, value=8.0, step=1.0, key="ca_des_hrs"
+        )
+    with des_c3:
+        extra_workers = st.number_input(
+            "Montaj ek operatör (+)", min_value=0, max_value=5, value=0, step=1, key="ca_des_workers"
+        )
+
+    if st.button("DES Kuyruk Analizini Çalıştır", key="ca_run_des"):
+        sc0 = study.scenarios[0]
+        with st.spinner("SimPy entity ve tampon kuyrukları simüle ediliyor..."):
+            des_res = run_car_line_des(
+                scenario_name=sc0.name,
+                interarrival_hours=float(interarrival),
+                sim_hours=float(sim_hrs),
+                replications=min(study.replications, 15),
+                base_seed=study.base_seed,
+                failure_pct=float(sc0.failure_pct),
+                repair_hours=float(sc0.repair_hours),
+                extra_workers=int(extra_workers),
+            )
+        m1, m2 = st.columns(2)
+        m1.metric("Tamamlanan Araç/Entity (Ort.)", des_res.completed_entities)
+        m2.metric("Sistemde Kalma Süresi (saat)", des_res.avg_time_in_system_hours)
+
+        des_df = pd.DataFrame(des_metrics_to_rows(des_res))
+        st.dataframe(des_df, width="stretch", hide_index=True)
+        _download(des_df, "DES Kuyruk CSV indir", "des_queue_metrics.csv", "ca_dl_des")
+
