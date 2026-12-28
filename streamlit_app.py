@@ -126,6 +126,7 @@ def main() -> None:
         initial_sidebar_state="expanded",
     )
     inject_industrial_css()
+    apply_industrial_polish()
 
     simulator = get_simulator()
     active_key = _render_sidebar()
