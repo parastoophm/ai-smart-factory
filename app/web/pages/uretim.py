@@ -209,4 +209,4 @@ def render_uretim_yonetimi(simulator: FactorySimulator) -> None:
             _safe_save(simulator)
             st.success("Sipariş planı güncellendi.")
             st.rerun()
-                    o.completed_quantity = int(
+
