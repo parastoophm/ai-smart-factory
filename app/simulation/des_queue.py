@@ -48,9 +48,9 @@ class LineDesResult:
 
 
 DEFAULT_CAR_LINE_STATIONS: List[StationSpec] = [
-    StationSpec("body_shop", "بدنه‌سازی / جوش", servers=2, service_hours=0.35),
-    StationSpec("paint_qc", "رنگ و کنترل کیفیت", servers=2, service_hours=0.30),
-    StationSpec("assembly", "مونتاژ نهایی", servers=3, service_hours=0.40),
+    StationSpec("body_shop", "Gövde / Kaynak", servers=2, service_hours=0.35),
+    StationSpec("paint_qc", "Boya ve Kalite Kontrol", servers=2, service_hours=0.30),
+    StationSpec("assembly", "Son Montaj", servers=3, service_hours=0.40),
 ]
 
 

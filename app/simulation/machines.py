@@ -4,6 +4,7 @@ Manages the factory machines with configurable speed/capacity/failure/repair
 parameters and validates operational state transitions.
 """
 
+import math
 import random
 import zlib
 from typing import Any, Dict, List, Optional
@@ -19,7 +20,18 @@ from app.data.models import (
 )
 
 
-REPAIR_DISTRIBUTIONS = ("Sabit", "Üstel", "Üçgen")
+REPAIR_DISTRIBUTIONS = (
+    "Sabit",
+    "Üstel",
+    "Üçgen",
+    "Normal",
+    "Log-normal",
+    "Gamma",
+    "Weibull",
+    "Uniform",
+    "Beta",
+    "Poisson",
+)
 
 
 class MachineManager:
@@ -159,14 +171,13 @@ class MachineManager:
         """Update configurable engineering parameters for an individual machine."""
         machine = self.get_machine(machine_id)
         if repair_distribution is not None and repair_distribution not in REPAIR_DISTRIBUTIONS:
-            raise ValueError("Onarım süresi dağılımı Sabit, Üstel veya Üçgen olmalıdır.")
+            raise ValueError(
+                f"Onarım süresi dağılımı şu değerlerden biri olmalıdır: {', '.join(REPAIR_DISTRIBUTIONS)}."
+            )
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("Makine adı boş bırakılamaz.")
 
-        # İşlem süresi ve saatlik kapasite aynı gerçeğin iki yüzüdür: kapasite = 60 / süre.
-        # Hangisini değiştirdiyseniz diğeri ona göre güncellenir. İkisi birden değişirse
-        # (açıkça iki ayrı değer verilmişse) kapasite esas alınır ve süre ona uydurulur.
         capacity_changed = abs(capacity_per_hour - machine.capacity_per_hour) > 1e-9
         time_changed = abs(processing_time_min - machine.processing_time_min) > 1e-9
         if time_changed and not capacity_changed and processing_time_min > 0:
@@ -247,7 +258,7 @@ class MachineManager:
         machine.current_utilization = 0.0
         machine.maintenance_status = "Onarım Gerekli (Arızi)"
         machine.repair_remaining_hours = max(1, machine.avg_repair_hours)
-        machine.auto_repair_hour = None            # elle/anlık arıza: elle onarılır
+        machine.auto_repair_hour = None
         return machine
 
     def repair_machine(self, machine_id: str) -> Machine:
@@ -298,33 +309,84 @@ class MachineManager:
             machine.maintenance_status = f"Saat {target_hour} Bakım Planlı"
         return machine
 
-    def sample_repair_hours(self, machine: Machine, seed: int, hour: int) -> int:
-        """Rastgele arıza için onarım süresini (saat, en az 1) seçilen dağılımdan çek.
+    @staticmethod
+    def _sample_gamma(rng: random.Random, shape: float, scale: float) -> float:
+        """Knuth/Marsaglia-Tsang gamma sampler via stdlib random."""
+        shape = max(0.25, float(shape))
+        scale = max(0.05, float(scale))
+        if shape < 1.0:
+            u = max(1e-12, rng.random())
+            return MachineManager._sample_gamma(rng, shape + 1.0, scale) * (u ** (1.0 / shape))
+        d = shape - 1.0 / 3.0
+        c = 1.0 / math.sqrt(9.0 * d)
+        while True:
+            x = rng.gauss(0.0, 1.0)
+            v = 1.0 + c * x
+            if v <= 0.0:
+                continue
+            v = v * v * v
+            u = rng.random()
+            if u < 1.0 - 0.0331 * (x ** 4):
+                return d * v * scale
+            if math.log(max(1e-12, u)) < 0.5 * x * x + d * (1.0 - v + math.log(max(1e-12, v))):
+                return d * v * scale
 
-        Ortalama her dağılımda avg_repair_hours değerine eşittir:
-          Sabit : her seferinde tam ortalama
-          Üstel : ortalaması m olan üstel dağılım
-          Üçgen : en az 0,5m, en çok 1,5m, mod m olan üçgen dağılım (ortalama m)
-        Bu akış, arıza zamanını belirleyen akıştan AYRIDIR; böylece bağımsız kalır.
-        """
-        mean = max(1, machine.avg_repair_hours)
+    @staticmethod
+    def _sample_poisson(rng: random.Random, lam: float) -> float:
+        """Knuth Poisson sampler with normal approximation for large lambda."""
+        lam = max(0.1, float(lam))
+        if lam > 60.0:
+            return max(1.0, rng.gauss(lam, math.sqrt(lam)))
+        l_thresh = math.exp(-lam)
+        k = 0
+        p = 1.0
+        while p > l_thresh:
+            k += 1
+            p *= rng.random()
+        return float(max(1, k - 1))
+
+    def sample_repair_hours(self, machine: Machine, seed: int, hour: int) -> int:
+        """Rastgele arıza için onarım süresini (saat, en az 1) seçilen dağılımdan çek."""
+        mean = float(max(1, machine.avg_repair_hours))
         rng = random.Random(seed * 131 + hour * 17 + zlib.crc32(machine.machine_id.encode()))
-        if machine.repair_distribution == "Üstel":
+        dist = machine.repair_distribution
+
+        if dist == "Üstel":
             value = rng.expovariate(1.0 / mean)
-        elif machine.repair_distribution == "Üçgen":
+        elif dist == "Üçgen":
             value = rng.triangular(0.5 * mean, 1.5 * mean, mean)
+        elif dist == "Normal":
+            sigma = max(0.25, 0.25 * mean)
+            value = rng.gauss(mean, sigma)
+        elif dist == "Log-normal":
+            sigma = 0.35
+            mu = math.log(mean) - 0.5 * (sigma ** 2)
+            value = rng.lognormvariate(mu, sigma)
+        elif dist == "Gamma":
+            shape = 2.0
+            value = self._sample_gamma(rng, shape=shape, scale=mean / shape)
+        elif dist == "Weibull":
+            shape = 1.5
+            scale = mean / math.gamma(1.0 + 1.0 / shape)
+            value = scale * ((-math.log(max(1e-12, 1.0 - rng.random()))) ** (1.0 / shape))
+        elif dist == "Uniform":
+            value = rng.uniform(0.5 * mean, 1.5 * mean)
+        elif dist == "Beta":
+            # Scaled Beta(2, 2) on [0.5*mean, 1.5*mean] -> mean equals `mean`
+            u = self._sample_gamma(rng, 2.0, 1.0)
+            v = self._sample_gamma(rng, 2.0, 1.0)
+            beta_01 = u / max(1e-12, u + v)
+            value = 0.5 * mean + mean * beta_01
+        elif dist == "Poisson":
+            value = self._sample_poisson(rng, mean)
         else:
-            value = float(mean)
+            value = mean
         return max(1, int(round(value)))
 
     def process_stochastic_breakdowns(
         self, next_hour: int, seed: int
     ) -> List[Machine]:
-        """Trigger seeded random machine breakdowns based on failure_probability.
-
-        Rastgele arızalar, örneklenen onarım süresi dolunca OTOMATİK onarılır.
-        (Elle oluşturulan arızalar eskisi gibi elle onarılana kadar sürer.)
-        """
+        """Trigger seeded random machine breakdowns based on failure_probability."""
         failed_now: List[Machine] = []
         rng = random.Random(seed * 97 + next_hour * 313)
         for machine in self.machines:

@@ -10,6 +10,12 @@ from app.web.session import reset_web_simulator
 from app.web.theme import ACCENT_BLUE, ACCENT_CYAN, STATUS_AMBER, STATUS_GREEN, render_kpi_card
 
 
+def _safe_save(simulator: FactorySimulator) -> None:
+    save_fn = getattr(simulator, "save", None)
+    if callable(save_fn):
+        save_fn()
+
+
 def render_uretim_yonetimi(simulator: FactorySimulator) -> None:
     """Render production planning, OEE breakdown, bottleneck analysis, orders, and decisions."""
     st.subheader("Üretim Yönetimi ve Planlama")
@@ -25,17 +31,31 @@ def render_uretim_yonetimi(simulator: FactorySimulator) -> None:
     with o2:
         render_kpi_card("Kullanılabilir Kapasite", f"{s['current_hourly_capacity']:.0f} ad/sa", ACCENT_CYAN)
     with o3:
-        render_kpi_card("OEE = K × P × Ka", f"%{s['oee_score_pct']:.1f}", STATUS_GREEN if s["oee_score_pct"] >= 75 else STATUS_AMBER)
+        render_kpi_card(
+            "OEE = K × P × Ka",
+            f"%{s['oee_score_pct']:.1f}",
+            STATUS_GREEN if s["oee_score_pct"] >= 75 else STATUS_AMBER,
+        )
     with o4:
-        render_kpi_card("Kullanılabilirlik / Perf.", f"%{s['oee_availability_pct']:.0f} / %{s['oee_performance_pct']:.0f}", ACCENT_BLUE)
+        render_kpi_card(
+            "Kullanılabilirlik / Perf.",
+            f"%{s['oee_availability_pct']:.0f} / %{s['oee_performance_pct']:.0f}",
+            ACCENT_BLUE,
+        )
     with o5:
-        render_kpi_card("Kalite (OEE) / Hedef %", f"%{s['oee_quality_pct']:.0f} / %{round((s['actual_production'] / max(1, s['daily_target'])) * 100, 1)}", STATUS_GREEN)
+        target_pct = round((s["actual_production"] / max(1, s["daily_target"])) * 100, 1)
+        render_kpi_card(
+            "Kalite (OEE) / Hedef %",
+            f"%{s['oee_quality_pct']:.0f} / %{target_pct}",
+            STATUS_GREEN,
+        )
 
     with st.expander("OEE (Toplam Ekipman Etkinliği) Hesaplama Açıklaması"):
         st.markdown(
             "- **OEE = Kullanılabilirlik × Performans × Kalite**\n"
             f"- **Kullanılabilirlik (%{s['oee_availability_pct']:.1f}):** Çalışan makinelerin toplam makine sayısına oranı.\n"
-            f"- **Performans (%{s['oee_performance_pct']:.1f}):** Gerçekleşen saatlik üretimin teorik hat kapasitesine ({s['theoretical_capacity']:.0f} ad/sa) oranı.\n"
+            f"- **Performans (%{s['oee_performance_pct']:.1f}):** Gerçekleşen saatlik üretimin teorik hat kapasitesine "
+            f"({s['theoretical_capacity']:.0f} ad/sa) oranı.\n"
             f"- **Kalite (%{s['oee_quality_pct']:.1f}):** Sağlam ürünlerin toplam üretilen ürünlere oranı."
         )
 
@@ -99,6 +119,7 @@ def render_uretim_yonetimi(simulator: FactorySimulator) -> None:
         "Önerilen İyileştirme: Darboğaz makine arızalıysa onarın veya 'Kapasite Dağılımını Dengele' kararını uygulayın."
     )
 
+    # Editable Stages Table
     stage_caps, _ = calculate_stage_capacities(
         simulator.stages, simulator.machines, simulator.settings
     )
@@ -116,9 +137,36 @@ def render_uretim_yonetimi(simulator: FactorySimulator) -> None:
         }
         for stg in sorted(simulator.stages, key=lambda x: x.order_index)
     ]
-    st.dataframe(pd.DataFrame(stage_rows), width="stretch", hide_index=True)
 
-    # Orders + Urgent toggle
+    edited_stages_df = st.data_editor(
+        pd.DataFrame(stage_rows),
+        width="stretch",
+        hide_index=True,
+        disabled=["Kod", "Sıra", "Üretim Aşaması", "Etkin Kapasite", "Çevrim Süresi (dk/ad)", "Darboğaz"],
+        column_config={
+            "Nominal Kapasite (ad/sa)": st.column_config.NumberColumn(
+                min_value=1,
+                max_value=2000,
+                step=5,
+            ),
+            "Durum": st.column_config.SelectboxColumn(
+                options=["Çalışıyor", "Bakımda", "Arızalı", "Beklemede"],
+            ),
+        },
+        key="uretim_stages_editor",
+    )
+    if st.button("Aşama Değişikliklerini Kaydet", type="primary", key="save_stages_btn"):
+        stage_map = {stg.stage_id: stg for stg in simulator.stages}
+        for _, row in edited_stages_df.iterrows():
+            stg = stage_map.get(row["Kod"])
+            if stg is not None:
+                stg.capacity_per_hour = float(max(1, int(row["Nominal Kapasite (ad/sa)"])))
+                stg.status = str(row["Durum"])
+        _safe_save(simulator)
+        st.success("Üretim aşamaları güncellendi.")
+        st.rerun()
+
+    # Orders + Editable Table + Urgent toggle
     st.markdown("**Müşteri Siparişleri ve Üretim Planı**")
     oc1, oc2 = st.columns([3, 1])
     with oc1:
@@ -126,106 +174,33 @@ def render_uretim_yonetimi(simulator: FactorySimulator) -> None:
             {
                 "Sipariş No": o.order_id,
                 "Müşteri": o.customer_name,
-                "Sipariş Adedi": o.quantity,
-                "Tamamlanan": o.completed_quantity,
+                "Sipariş Adedi": int(o.quantity),
+                "Tamamlanan": int(o.completed_quantity),
                 "İlerleme (%)": round((o.completed_quantity / max(1, o.quantity)) * 100.0, 1),
                 "Öncelik": "ACİL" if o.is_urgent else "Normal",
-                "Termin (Saat)": f"Saat {o.due_hour}",
+                "Termin (Saat)": int(o.due_hour),
                 "Durum": "Tamamlandı" if o.is_completed else "Bekliyor",
             }
             for o in simulator.orders
         ]
-        st.dataframe(pd.DataFrame(order_rows), width="stretch", hide_index=True)
-
-    with oc2:
-        urgent_on = st.toggle(
-            "Acil Sipariş Önceliği",
-            value=simulator.prioritize_urgent_orders,
-            key="urgent_toggle",
+        edited_orders_df = st.data_editor(
+            pd.DataFrame(order_rows),
+            width="stretch",
+            hide_index=True,
+            disabled=["Sipariş No", "İlerleme (%)", "Durum"],
+            column_config={
+                "Sipariş Adedi": st.column_config.NumberColumn(min_value=1, max_value=100000, step=10),
+                "Tamamlanan": st.column_config.NumberColumn(min_value=0, max_value=100000, step=10),
+                "Öncelik": st.column_config.SelectboxColumn(options=["Normal", "ACİL"]),
+                "Termin (Saat)": st.column_config.NumberColumn(min_value=1, max_value=1000, step=1),
+            },
+            key="uretim_orders_editor",
         )
-        if urgent_on != simulator.prioritize_urgent_orders:
-            simulator.prioritize_urgent_orders = urgent_on
-            simulator.save()
-            st.rerun()
-
-        order_ids = [o.order_id for o in simulator.orders]
-        selected_order = st.selectbox("Sipariş Seç", order_ids, key="order_urgent_select")
-        if st.button("Acil Durumunu Değiştir", width="stretch"):
-            for o in simulator.orders:
-                if o.order_id == selected_order:
-                    o.is_urgent = not o.is_urgent
-                    break
-            simulator.save()
-            st.rerun()
-
-    # Management Decisions & Before/After Comparison
-    with st.container(border=True):
-        st.markdown("**Yönetim Kararları ve Önce / Sonra Performans Karşılaştırması**")
-        decision_map = {label: code for code, label in DECISION_CATALOG}
-        dc1, dc2 = st.columns([3, 1])
-        chosen_label = dc1.selectbox(
-            "Uygulanacak Yönetim Kararı",
-            options=[label for _, label in DECISION_CATALOG],
-            key="mgmt_decision_select",
-        )
-        if dc2.button("✓ Kararı Uygula", type="primary", width="stretch"):
-            record = simulator.apply_management_decision(decision_map[chosen_label])
-            st.session_state["last_decision_id"] = record.decision_id
-            st.rerun()
-
-        decisions = simulator.get_decision_history()
-        if decisions:
-            latest = decisions[0]
-            delta = simulator.evaluate_decision_impact(latest)
-            b = latest.before_metrics
-            a = latest.after_metrics
-            verdict_fn = (
-                st.success
-                if delta["verdict"] == "İyileşti"
-                else st.error
-                if "Azaldı" in delta["verdict"]
-                else st.info
-            )
-            verdict_fn(
-                f"**Son Karar ({latest.decision_name}):** {latest.description}\n\n"
-                f"- **Saatlik Kapasite:** {b['hourly_capacity']:.0f} → {a['hourly_capacity']:.0f} ad/sa ({delta['capacity_delta']:+.1f})\n"
-                f"- **Makine Kullanılabilirliği:** %{b['machine_availability_pct']:.1f} → %{a['machine_availability_pct']:.1f} ({delta['availability_delta']:+.1f}%)\n"
-                f"- **Etkin Hata Oranı:** %{b['effective_defect_rate_pct']:.2f} → %{a['effective_defect_rate_pct']:.2f} ({delta['defect_rate_delta']:+.2f}%)\n"
-                f"- **Değerlendirme:** {delta['verdict']}"
-            )
-            dec_rows = [
-                {
-                    "Karar No": d.decision_id,
-                    "Saat": f"Saat {d.hour}",
-                    "Karar": d.decision_name,
-                    "Önce Kapasite": f"{d.before_metrics['hourly_capacity']:.0f} ad/sa",
-                    "Sonra Kapasite": f"{d.after_metrics['hourly_capacity']:.0f} ad/sa",
-                    "Önce Kullanılabilirlik": f"%{d.before_metrics['machine_availability_pct']:.1f}",
-                    "Sonra Kullanılabilirlik": f"%{d.after_metrics['machine_availability_pct']:.1f}",
-                    "Sonuç": simulator.evaluate_decision_impact(d)["verdict"],
-                }
-                for d in decisions
-            ]
-            st.dataframe(pd.DataFrame(dec_rows), width="stretch", hide_index=True)
-        else:
-            st.info("Henüz yönetim kararı uygulanmadı.")
-
-    # Hourly Production History
-    st.markdown("**Saatlik Üretim ve OEE Kayıtları**")
-    if simulator.production_records:
-        hist_rows = [
-            {
-                "Saat": f"Saat {r.hour}",
-                "Planlanan": r.planned_output,
-                "Üretilen": r.actual_output,
-                "Sağlam": r.accepted_output,
-                "Hatalı": r.defective_output,
-                "OEE (%)": r.oee_score,
-                "Darboğaz Aşama": r.bottleneck_stage,
-                "Darboğaz / Not": r.bottleneck_reason,
-            }
-            for r in reversed(simulator.production_records)
-        ]
-        st.dataframe(pd.DataFrame(hist_rows), width="stretch", hide_index=True)
-    else:
-        st.info("Henüz saatlik üretim kaydı yok. '+1 Saat' butonuna basarak simülasyonu ilerletin.")
+        if st.button("Sipariş Değişikliklerini Kaydet", key="save_orders_btn"):
+            order_map = {o.order_id: o for o in simulator.orders}
+            for _, row in edited_orders_df.iterrows():
+                o = order_map.get(row["Sipariş No"])
+                if o is not None:
+                    o.customer_name = str(row["Müşteri"])
+                    o.quantity = int(max(1, row["Sipariş Adedi"]))
+                    o.completed_quantity = int(

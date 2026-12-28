@@ -54,6 +54,15 @@ def _download(df: pd.DataFrame, label: str, filename: str, key: str) -> None:
                        mime="text/csv", key=key)
 
 
+def _render_compact_pyplot(fig, max_width_ratio: float = 0.72) -> None:
+    """Grafiği sayfa genişliğine taşmadan ortalanmış ve kompakt biçimde çiz."""
+    side = max((1.0 - max_width_ratio) / 2.0, 0.05)
+    _, mid, _ = st.columns([side, max_width_ratio, side])
+    with mid:
+        fig.tight_layout()
+        st.pyplot(fig, use_container_width=True)
+
+
 def render_cikti_analizi(simulator: FactorySimulator) -> None:
     st.subheader("Simülasyon Çıktı Analizi")
     st.caption("Tek bir koşunun sonucuna güvenmek yerine, bağımsız tekrarlarla sonucun belirsizliğini ölçün "
@@ -90,7 +99,8 @@ def render_cikti_analizi(simulator: FactorySimulator) -> None:
         st.info("**Bitimsiz benzetimde** başlangıç durumunun etkisini ortadan kaldırmak için ilk saatler (ısınma "
                 "dönemi) ölçütlerden çıkarılır. Ufku uzun tutun.")
     t1, t2 = st.columns(2)
-    hours = int(t1.number_input("Simülasyon süresi / ufuk (saat)", 8, 5000, 40 if terminating else 500, 8, key=f"ca_hours_{terminating}",
+    hours = int(t1.number_input("Simülasyon süresi / ufuk (saat)", 8, 5000, 40 if terminating else 500, 8,
+                                key=f"ca_hours_{terminating}",
                                 help="40 saat = 5 vardiya (bir iş haftası)."))
     warmup = int(t2.number_input("Isınma süresi (saat)", 0, max(0, hours - 1), 0 if terminating else min(100, hours // 5),
                                  key=f"ca_warm_{terminating}", disabled=terminating))
@@ -123,7 +133,7 @@ def render_cikti_analizi(simulator: FactorySimulator) -> None:
                    "kaynaktan gelir: makine arızaları ve hatalı ürünler. Hammadde stoğu ufuk boyunca yetecek "
                    "şekilde tamamlanır (tedarik rastgele değildir). Canlı fabrikanız bu analizden etkilenmez.")
 
-    if st.button("Analizi Çalıştır", type="primary", width="stretch", key="ca_run"):
+    if st.button("Analizi Çalıştır", type="primary", use_container_width=True, key="ca_run"):
         if not kpi_keys:
             st.error("En az bir performans ölçütü seçin.")
         else:
@@ -151,7 +161,7 @@ def render_cikti_analizi(simulator: FactorySimulator) -> None:
         "Std. sapma": round(r["std"], 2), "Alt sınır": round(r["alt"], 2), "Üst sınır": round(r["üst"], 2),
         "Yarı genişlik": round(r["yarı genişlik"], 2), "Göreli yarı genişlik (%)": round(r["göreli yarı genişlik %"], 1),
     } for r in rows])
-    st.dataframe(summary_df, width="stretch", hide_index=True)
+    st.dataframe(summary_df, use_container_width=True, hide_index=True)
 
     # ---------------------------------------------------------------- 6. gereken tekrar
     st.markdown(f"**6) Gereken tekrar sayısı** (hedef: göreli yarı genişlik ≤ %{target * 100:.1f})")
@@ -170,7 +180,7 @@ def render_cikti_analizi(simulator: FactorySimulator) -> None:
                               "Mevcut tekrar": s.n, "Göreli yarı genişlik (%)": round(100 * s.rel_half_width, 1),
                               "Gereken tekrar": n_star if n_star else "tanımsız",
                               "Yeterli mi?": "Evet" if n_star and n_star <= s.n else "Hayır"})
-    st.dataframe(pd.DataFrame(need_rows), width="stretch", hide_index=True)
+    st.dataframe(pd.DataFrame(need_rows), use_container_width=True, hide_index=True)
     if worst > study.replications:
         capped = min(worst, MAX_REPLICATIONS)
         st.warning(f"Seçilen hedef için en az {worst} tekrar gerekir. Tekrar sayısını artırıp analizi yeniden çalıştırın.")
@@ -193,21 +203,22 @@ def render_cikti_analizi(simulator: FactorySimulator) -> None:
             "Alt sınır": round(r["alt"], 2), "Üst sınır": round(r["üst"], 2), "Güven düzeyi": f"%{r['güven düzeyi'] * 100:.1f}",
             "Karar": f"{icon[r['karar']]} {r['karar']}",
         } for r in comp])
-        st.dataframe(comp_df, width="stretch", hide_index=True)
+        st.dataframe(comp_df, use_container_width=True, hide_index=True)
         _download(comp_df, "Karşılaştırmayı CSV olarak indir", "karsilastirma.csv", "ca_dl_comp")
 
         chart_kpi = st.selectbox("Grafik için ölçüt", kpi_keys, key="ca_chart_kpi",
                                  format_func=lambda k: f"{KPI_DEFINITIONS[k].label} ({KPI_DEFINITIONS[k].unit})")
-        fig, ax = create_styled_figure((6.4, 3.2))
+        fig, ax = create_styled_figure((6.4, 2.8))
         stats = [summarize(study.samples[sc.name][chart_kpi], confidence) for sc in study.scenarios]
         colors = [TEXT_SECONDARY] + [ACCENT_BLUE, STATUS_GREEN, STATUS_AMBER][: len(stats) - 1]
         ax.bar([sc.name for sc in study.scenarios], [s.mean for s in stats], yerr=[s.half_width for s in stats],
-               color=colors, capsize=6, ecolor="#F8FAFC")
+               color=colors, capsize=5, ecolor="#F8FAFC")
         style_axes(ax, f"{KPI_DEFINITIONS[chart_kpi].label}: ortalama ve %{int(confidence * 100)} güven aralığı",
                    KPI_DEFINITIONS[chart_kpi].unit)
-        st.pyplot(fig, width="stretch")
+        _render_compact_pyplot(fig, max_width_ratio=0.72)
     _download(summary_df, "Özet tabloyu CSV olarak indir", "cikti_analizi_ozet.csv", "ca_dl_sum")
-        # ---------------------------------------------------------------- 8. Simio-tarzı Pivot, Ham Veri, Yönetişim ve Tornado
+
+    # ---------------------------------------------------------------- 8. Simio-tarzı Pivot, Ham Veri, Yönetişim ve Tornado
     from app.simulation.simio_exports import (
         build_pivot_rows,
         governance_report,
@@ -218,7 +229,7 @@ def render_cikti_analizi(simulator: FactorySimulator) -> None:
     st.divider()
     st.markdown("**8) Simio Tarzı Pivot Grid ve Ham Tekrar Verisi**")
     pivot_df = pd.DataFrame(build_pivot_rows(study, confidence))
-    st.dataframe(pivot_df, width="stretch", hide_index=True)
+    st.dataframe(pivot_df, use_container_width=True, hide_index=True)
 
     dl1, dl2 = st.columns(2)
     with dl1:
@@ -261,9 +272,9 @@ def render_cikti_analizi(simulator: FactorySimulator) -> None:
                 pct_delta=0.20,
             )
         tornado_df = pd.DataFrame(tornado_rows)
-        st.dataframe(tornado_df, width="stretch", hide_index=True)
+        st.dataframe(tornado_df, use_container_width=True, hide_index=True)
 
-        t_fig, t_ax = create_styled_figure((6.4, 3.0))
+        t_fig, t_ax = create_styled_figure((6.4, 2.5))
         labels = [r["parametre"] for r in tornado_rows]
         lows = [r["düşük_etki"] for r in tornado_rows]
         highs = [r["yüksek_etki"] for r in tornado_rows]
@@ -275,9 +286,10 @@ def render_cikti_analizi(simulator: FactorySimulator) -> None:
             f"Tornado: {KPI_DEFINITIONS[tornado_kpi].label} üzerindeki etki ({study.scenarios[0].name})",
             KPI_DEFINITIONS[tornado_kpi].unit,
         )
-        t_ax.legend()
-        st.pyplot(t_fig, width="stretch")
-        st.divider()
+        t_ax.legend(fontsize=8)
+        _render_compact_pyplot(t_fig, max_width_ratio=0.72)
+
+    st.divider()
     st.markdown("**11) Hat Kuyruğu & Entity DES (SimPy — Araç Üretim Hattı)**")
     from app.simulation.des_queue import des_metrics_to_rows, run_car_line_des
 
@@ -313,6 +325,5 @@ def render_cikti_analizi(simulator: FactorySimulator) -> None:
         m2.metric("Sistemde Kalma Süresi (saat)", des_res.avg_time_in_system_hours)
 
         des_df = pd.DataFrame(des_metrics_to_rows(des_res))
-        st.dataframe(des_df, width="stretch", hide_index=True)
+        st.dataframe(des_df, use_container_width=True, hide_index=True)
         _download(des_df, "DES Kuyruk CSV indir", "des_queue_metrics.csv", "ca_dl_des")
-
