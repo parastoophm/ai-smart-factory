@@ -1,4 +1,4 @@
-"""Üretim Yönetimi (Production Planning, OEE, Bottleneck & Decisions) page."""
+﻿"""Üretim Yönetimi (Production Planning, OEE, Bottleneck & Decisions) page."""
 
 import pandas as pd
 import streamlit as st
@@ -203,4 +203,10 @@ def render_uretim_yonetimi(simulator: FactorySimulator) -> None:
                 if o is not None:
                     o.customer_name = str(row["Müşteri"])
                     o.quantity = int(max(1, row["Sipariş Adedi"]))
+                    o.completed_quantity = int(max(0, min(o.quantity, row["Tamamlanan"])))
+                    o.is_urgent = str(row["Öncelik"]) == "ACİL"
+                    o.due_hour = int(max(1, row["Termin (Saat)"]))
+            _safe_save(simulator)
+            st.success("Sipariş planı güncellendi.")
+            st.rerun()
                     o.completed_quantity = int(
