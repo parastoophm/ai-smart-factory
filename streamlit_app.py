@@ -5,6 +5,7 @@ import streamlit as st
 
 from app.web.pages.ana_panel import render_ana_panel
 from app.web.pages.ayarlar import render_ayarlar
+from app.web.pages.proje_analizi import render_proje_analizi
 from app.web.pages.calisanlar import render_calisanlar
 from app.web.pages.fabrika_parametreleri import render_fabrika_parametreleri
 from app.web.pages.kalite import render_kalite_kontrol
@@ -45,6 +46,7 @@ NAV_PAGES = [
     ("🔬  Senaryo Analizi", "Senaryo Analizi", render_senaryo_analizi),
     ("📊  Raporlar", "Raporlar", render_raporlar),
     ("📈  Çıktı Analizi", "Çıktı Analizi", render_cikti_analizi),
+    ("🎓  Proje Analizi", "Proje Analizi", render_proje_analizi),
     ("🛠  Ayarlar", "Ayarlar", render_ayarlar),
 ]
 
