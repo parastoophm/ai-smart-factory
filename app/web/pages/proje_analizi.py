@@ -10,7 +10,10 @@ from app.simulation import proje
 def render_proje_analizi(simulator=None) -> None:
     st.title("Proje Analizi")
     st.caption("Canlı fabrikadan bağımsızdır. Tüm değerler varsayımdır.")
-    tab1, tab2 = st.tabs(["Vardiya ve maliyet", "Girdi analizi"])
+    tab1, tab2, tab3 = st.tabs(["Vardiya ve maliyet", "Girdi analizi", "Canlı hatta vardiya"])
+
+    with tab3:
+        _render_live_shift(simulator)
 
     with tab1:
         c1, c2, c3, c4 = st.columns(4)
@@ -58,3 +61,24 @@ def render_proje_analizi(simulator=None) -> None:
         st.pyplot(fig)
         plt.close(fig)
         st.dataframe(pd.DataFrame(rows).drop(columns="params"), hide_index=True)
+
+
+def _render_live_shift(simulator) -> None:
+    on = st.checkbox("Canlı hatta vardiya devri ve molayı uygula",
+                     value=simulator.shift_plan is not None, key="pr_live_on")
+    if not on:
+        simulator.shift_plan = None
+        st.info("Kutuyu işaretleyin, sonra saati ilerletin.")
+        return
+    c1, c2 = st.columns(2)
+    brk = c1.number_input("Mola (dk, vardiyanın 5. saati)", 0, 45, 30, key="pr_live_break")
+    hand = c2.number_input("Devir kaybı (dk, vardiyanın 1. saati)", 0, 45, 15, key="pr_live_hand")
+    simulator.shift_plan = (int(brk), int(hand))
+    if st.button("8 saat (bir vardiya) çalıştır", key="pr_live_run"):
+        for _ in range(8):
+            simulator.step_one_hour()
+    st.metric("Sıradaki saat", simulator.shift_state()[0])
+    if simulator.shift_log:
+        table = pd.DataFrame(simulator.shift_log)
+        st.bar_chart(table, x="Sıra", y="Üretim (adet)")
+        st.dataframe(table, hide_index=True)

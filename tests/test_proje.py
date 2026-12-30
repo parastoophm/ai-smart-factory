@@ -17,3 +17,13 @@ def test_arizasiz_gun_elle_hesapla_ayni():
 def test_dagilim_uydurma():
     rows = proje.fit_distributions(proje.synthetic_repair_times())
     assert {r["dist"] for r in rows} >= {"Üstel", "Normal", "Gamma"}
+
+
+def test_canli_hatta_vardiya(tmp_path):
+    from app.data.database import FactoryDatabase
+    from app.simulation.factory import FactorySimulator
+    sim = FactorySimulator(FactoryDatabase(tmp_path / "v.db"))
+    sim.shift_plan = (30, 15)
+    made = [sim.step_one_hour().actual_output for _ in range(9)]
+    assert made[0] == 45 and made[4] == 30 and made[1] == 60 and made[8] == 45
+    assert sim.settings.speed_multiplier == 1.0

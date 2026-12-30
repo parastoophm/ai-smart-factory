@@ -257,7 +257,7 @@ def run_production_hour(
     line_capacity = min(stage_caps.values()) if stage_caps else 0.0
     # Respect configured QC inspection capacity ceiling
     line_capacity = min(line_capacity, settings.inspection_capacity_per_hour * max(1, settings.num_production_lines))
-    available_capacity = round(line_capacity * settings.speed_multiplier, 1)
+    available_capacity = round(line_capacity * settings.speed_multiplier * getattr(settings, "shift_factor", 1.0), 1)
     machine_limited_output = max(0, int(available_capacity))
 
     bottleneck_stage_name, bottleneck_machine_label, _ = identify_bottleneck(

@@ -72,6 +72,9 @@ class FactorySimulator:
         self.is_running: bool = False
         self.is_paused: bool = False
         self.prioritize_urgent_orders: bool = True
+        # (mola dk, devir dk) veya None: canlı hatta vardiya değişimi ve mola
+        self.shift_plan: Optional[tuple] = None
+        self.shift_log: list = []
 
         self.settings: SimulationSettings
         self.stages: List[ProductionStage]
@@ -280,7 +283,30 @@ class FactorySimulator:
             sup.reliability = round(float(supplier_reliability), 2)
         self.save()
 
+    def shift_state(self) -> tuple:
+        """Sıradaki saatin durumu: (etiket, üretime açık oran)."""
+        if self.shift_plan is None:
+            return "Normal", 1.0
+        break_min, handover_min = self.shift_plan
+        in_shift = self.settings.current_hour % 8 + 1
+        if in_shift == 1 and handover_min:
+            return f"Vardiya devri ({handover_min} dk)", (60 - handover_min) / 60
+        if in_shift == 5 and break_min:
+            return f"Mola ({break_min} dk)", (60 - break_min) / 60
+        return "Normal", 1.0
+
     def step_one_hour(self) -> HourlyProductionRecord:
+        label, factor = self.shift_state()
+        self.settings.shift_factor = factor
+        record = self._step_one_hour()
+        self.settings.shift_factor = 1.0
+        if self.shift_plan is not None:
+            number = len(self.shift_log) + 1
+            self.shift_log.append({"Sıra": number, "Durum": label, "Üretim (adet)": record.actual_output,
+                                   "Sağlam (adet)": record.accepted_output})
+        return record
+
+    def _step_one_hour(self) -> HourlyProductionRecord:
         """Advance the factory simulation by exactly one operational hour."""
         next_hour = self.settings.current_hour + 1
         if not self.factory_open:
