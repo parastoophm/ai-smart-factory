@@ -5,6 +5,7 @@ import html
 import streamlit as st
 
 from app.simulation.factory import FactorySimulator
+from app.web.extras import render_alert_buttons, render_tracking
 from app.web.theme import (
     ACCENT_BLUE,
     ACCENT_CYAN,
@@ -50,6 +51,11 @@ def render_ana_panel(simulator: FactorySimulator) -> None:
             "Sistem durumu normal. Tüm hat aşamaları aktif ve stok seviyeleri yeterli.</div>",
             unsafe_allow_html=True,
         )
+
+    for name, left in simulator.disruptions.items():
+        st.error(f"{name}: {left} saat kaldı")
+    render_alert_buttons(active_incidents or simulator.disruptions, warnings)
+    render_tracking(simulator)
 
     # Row 1: Production & OEE KPIs
     st.markdown("**Üretim ve OEE Göstergeleri**")

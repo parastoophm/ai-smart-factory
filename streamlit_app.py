@@ -1,7 +1,8 @@
 from app.web.ui_polish import apply_industrial_polish
-"""Streamlit web entry point for the Smart Factory Simulator."""
 
 import streamlit as st
+
+from app.web.extras import render_controls
 
 from app.web.pages.ana_panel import render_ana_panel
 from app.web.pages.ayarlar import render_ayarlar
@@ -105,7 +106,7 @@ def _render_topbar(simulator) -> None:
             if b2.button("⏸ Duraklat", width="stretch", key="top_pause"):
                 st.session_state["auto_paused"] = True
                 st.rerun()
-            if b3.button("⏭ +1 Saat", width="stretch", type="primary", key="top_step"):
+            if b3.button("⏭ +1 Saat", width="stretch", type="primary", key="top_step", disabled=simulator.limit_reached()):
                 simulator.step_one_hour()
                 st.rerun()
             if b4.button("↺ Sıfırla", width="stretch", key="top_reset"):
@@ -134,10 +135,14 @@ def main() -> None:
     simulator = get_simulator()
     active_key = _render_sidebar()
     _render_topbar(simulator)
+    render_controls(simulator)
 
-    for _label, key, renderer in NAV_PAGES:
+    # Her sayfa kendi kabında çizilir; önceki sayfanın grafikleri yeni sayfada kalmaz.
+    page_slot = st.empty()
+    for index, (_label, key, renderer) in enumerate(NAV_PAGES):
         if key == active_key:
-            renderer(simulator)
+            with page_slot.container(key=f"page_{index}"):
+                renderer(simulator)
             break
 
     if st.session_state.get("auto_running", False) and not st.session_state.get("auto_paused", False):
@@ -146,6 +151,9 @@ def main() -> None:
         @st.fragment(run_every=interval_sec)
         def _auto_tick() -> None:
             if st.session_state.get("auto_running", False) and not st.session_state.get("auto_paused", False):
+                if simulator.limit_reached():
+                    st.session_state["auto_running"] = False
+                    st.rerun(scope="app")
                 simulator.step_one_hour()
                 st.rerun(scope="app")
 

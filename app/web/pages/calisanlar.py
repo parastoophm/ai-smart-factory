@@ -5,6 +5,7 @@ import streamlit as st
 
 from app.data.models import MACHINE_STATUS_RUNNING
 from app.simulation.factory import FactorySimulator
+from app.web.extras import render_stations
 from app.web.ui_helpers import run_action, show_flash
 
 PAGE = "calisanlar"
@@ -36,6 +37,9 @@ def render_calisanlar(simulator: FactorySimulator) -> None:
 
     machines = {m.machine_id: m for m in simulator.machines}
     workers = simulator.workers
+
+    render_stations(simulator)
+    _render_live_status(simulator, machines, workers, capacity_now)
 
     idle = simulator.workforce.idle_workers()
     if idle:
@@ -152,3 +156,42 @@ def render_calisanlar(simulator: FactorySimulator) -> None:
             "Üretimde mi?": "Evet" if (w.machine_id in machines and machines[w.machine_id].status == MACHINE_STATUS_RUNNING) else "Hayır",
             "Saatlik ücret (TL)": w.hourly_wage,
         } for w in workers]), width="stretch", hide_index=True)
+
+
+def worker_status(simulator, worker, machines, capacity_now) -> tuple:
+    """Sıradaki saat için (durum, neden)."""
+    machine = machines.get(worker.machine_id)
+    label, _ = simulator.shift_state()
+    if not simulator.factory_open:
+        return "⚪ Boşta", "Fabrika kapalı"
+    if machine is None:
+        return "⚪ Boşta", "Makineye atanmamış (havuz)"
+    if machine.status != MACHINE_STATUS_RUNNING:
+        return "🔴 Boşta", f"{machine.machine_id}: {machine.status}"
+    if capacity_now <= 0:
+        return "🔴 Boşta", "Hat durdu"
+    if label.startswith("Mola"):
+        return "☕ Molada", label
+    if label.startswith("Vardiya"):
+        return "🔄 Devirde", label
+    return "🟢 Çalışıyor", machine.name
+
+
+def _render_live_status(simulator, machines, workers, capacity_now) -> None:
+    st.markdown("**Kim çalışıyor, kim boşta? (sıradaki saat)**")
+    rows = []
+    for w in workers:
+        status, reason = worker_status(simulator, w, machines, capacity_now)
+        rows.append({"Ad": w.name, "Makine": w.machine_id or "havuz", "Durum": status, "Açıklama": reason})
+    if not rows:
+        st.info("Henüz çalışan yok.")
+        return
+    working = sum(r["Durum"].endswith("Çalışıyor") for r in rows)
+    idle = sum(r["Durum"].endswith("Boşta") for r in rows)
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Çalışan", working)
+    c2.metric("Boşta", idle)
+    c3.metric("Molada / devirde", len(rows) - working - idle)
+    st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+    if simulator.shift_plan is None:
+        st.caption("Mola ve devri görmek için: Proje Analizi → Canlı hatta vardiya kutusunu işaretleyin.")

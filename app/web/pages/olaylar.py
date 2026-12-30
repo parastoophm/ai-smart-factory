@@ -22,6 +22,8 @@ PROBLEM_LABELS = {
 }
 
 
+from app.web.extras import render_problems
+
 def _flash(kind: str, text: str) -> None:
     """Sonucu bir sonraki çalıştırmada göstermek için sakla (st.rerun mesajı silmesin diye)."""
     st.session_state[FLASH_KEY] = (kind, text)
@@ -47,6 +49,7 @@ def _run_single(action, success_text: str) -> None:
 def render_ariza_ve_olaylar(simulator: FactorySimulator) -> None:
     """Senaryo A–E kartları, değer seçimleri, etki önizlemeleri ve olay kaydı."""
     st.subheader("Arıza ve Olaylar — Problem Simülasyonu")
+    render_problems(simulator)
     st.caption("Fabrikaya yapay bir problem verin, etkisini izleyin, sonra çözün.")
 
     with st.expander("Bu sayfa nasıl kullanılır?"):

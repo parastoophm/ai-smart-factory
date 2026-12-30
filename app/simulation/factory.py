@@ -64,6 +64,15 @@ from app.simulation.scenarios import run_isolated_scenario
 DEFAULT_FG_CAPACITY = 5000.0
 
 
+PROBLEM_FACTORS = {
+    "Elektrik kesintisi (hat tamamen durur)": 0.0,
+    "Voltaj düşüklüğü (hat yarı hızda)": 0.5,
+    "Konveyör bant arızası (hat tamamen durur)": 0.0,
+    "Yangın alarmı / tahliye (hat tamamen durur)": 0.0,
+    "Hasta / devamsız personel (hat %80 hızda)": 0.8,
+}
+
+
 class FactorySimulator:
     """Stateful factory simulation controller independent of the UI layer."""
 
@@ -75,6 +84,7 @@ class FactorySimulator:
         # (mola dk, devir dk) veya None: canlı hatta vardiya değişimi ve mola
         self.shift_plan: Optional[tuple] = None
         self.shift_log: list = []
+        self._reset_live_extras()
 
         self.settings: SimulationSettings
         self.stages: List[ProductionStage]
@@ -196,6 +206,7 @@ class FactorySimulator:
         """Reset the entire factory to initial baseline values."""
         self.stop()
         self.prioritize_urgent_orders = True
+        self._reset_live_extras()
         self._load_state(self.db.reset_to_initial_state())
 
     def set_simulation_tick_ms(self, tick_ms: int) -> None:
@@ -283,6 +294,24 @@ class FactorySimulator:
             sup.reliability = round(float(supplier_reliability), 2)
         self.save()
 
+    POWER_KW = {"MAK-01": 15, "MAK-02": 12, "MAK-03": 10, "MAK-04": 5, "MAK-05": 8}
+
+    def _reset_live_extras(self) -> None:
+        """Kaydedilmeyen canlı ekler: sorunlar, süre sınırı, enerji kaydı."""
+        self.disruptions: dict = {}
+        self.run_limit_hours: int = 0
+        self.energy_log: list = []
+        self.power_price: float = 3.0
+        self.shift_log = []
+
+    def limit_reached(self) -> bool:
+        return bool(self.run_limit_hours) and self.settings.current_hour >= self.run_limit_hours
+
+    def rename_worker(self, worker_id: str, name: str) -> None:
+        worker = next(w for w in self.workers if w.worker_id == worker_id)
+        worker.name = name.strip() or worker.name
+        self.save()
+
     def shift_state(self) -> tuple:
         """Sıradaki saatin durumu: (etiket, üretime açık oran)."""
         if self.shift_plan is None:
@@ -297,14 +326,30 @@ class FactorySimulator:
 
     def step_one_hour(self) -> HourlyProductionRecord:
         label, factor = self.shift_state()
+        if self.disruptions:
+            factor *= min(PROBLEM_FACTORS.get(name, 1.0) for name in self.disruptions)
         self.settings.shift_factor = factor
         record = self._step_one_hour()
+        self._log_energy(record)
+        for name in list(self.disruptions):
+            self.disruptions[name] -= 1
+            if self.disruptions[name] <= 0:
+                del self.disruptions[name]
         self.settings.shift_factor = 1.0
         if self.shift_plan is not None:
             number = len(self.shift_log) + 1
             self.shift_log.append({"Sıra": number, "Durum": label, "Üretim (adet)": record.actual_output,
                                    "Sağlam (adet)": record.accepted_output})
         return record
+
+    def _log_energy(self, record) -> None:
+        machines = sum(self.POWER_KW.get(m.machine_id, 10) for m in self.machines
+                       if m.status == MACHINE_STATUS_RUNNING)
+        power_cut = any(name.startswith("Elektrik") for name in self.disruptions)
+        # hat dururken makineler boşta: gücün %15'i
+        kwh = 0 if power_cut else 20 + machines * (1.0 if record.actual_output else 0.15)
+        wage = sum(w.hourly_wage for w in self.workers) if self.factory_open else 0
+        self.energy_log.append({"kwh": kwh, "wage": wage})
 
     def _step_one_hour(self) -> HourlyProductionRecord:
         """Advance the factory simulation by exactly one operational hour."""
